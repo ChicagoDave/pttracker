@@ -40,14 +40,6 @@ class PokerAPI {
         return this.request(url);
     }
 
-    // Create new session
-    async createSession(sessionData) {
-        return this.request('/sessions', {
-            method: 'POST',
-            body: JSON.stringify(sessionData),
-        });
-    }
-
     // Create completed session
     async createCompletedSession(sessionData) {
         return this.request('/sessions/completed', {
@@ -61,14 +53,6 @@ class PokerAPI {
         return this.request(`/sessions/${id}`, {
             method: 'PUT',
             body: JSON.stringify(updates),
-        });
-    }
-
-    // Cash out session
-    async cashOutSession(id, cashOutData) {
-        return this.request(`/sessions/${id}/cashout`, {
-            method: 'POST',
-            body: JSON.stringify(cashOutData),
         });
     }
 
@@ -89,26 +73,6 @@ class PokerAPI {
     // Get dropdown configuration
     async getConfig() {
         return this.request('/sessions/config');
-    }
-
-    // Add hand note to session
-    async addHandNote(sessionId, handNote) {
-        return this.request(`/sessions/${sessionId}/hand-notes`, {
-            method: 'POST',
-            body: JSON.stringify(handNote),
-        });
-    }
-
-    // Get hand notes for session
-    async getHandNotes(sessionId) {
-        return this.request(`/sessions/${sessionId}/hand-notes`);
-    }
-
-    // Delete hand note
-    async deleteHandNote(noteId) {
-        return this.request(`/sessions/hand-notes/${noteId}`, {
-            method: 'DELETE',
-        });
     }
 
     // Get year progress data
@@ -196,52 +160,36 @@ function formatDuration(minutes) {
     }
 }
 
-function showError(message) {
-    // Create toast for error messages
+function showToast(message, bgClass) {
+    const isMobile = window.innerWidth < 576;
+    const posClass = isMobile
+        ? 'position-fixed bottom-0 start-50 translate-middle-x mb-3'
+        : 'position-fixed top-0 end-0 m-3';
     const toast = document.createElement('div');
-    toast.className = 'toast align-items-center text-white bg-danger border-0 position-fixed top-0 end-0 m-3';
+    toast.className = `toast align-items-center text-white ${bgClass} border-0 ${posClass}`;
     toast.style.zIndex = '9999';
     toast.innerHTML = `
         <div class="d-flex">
-            <div class="toast-body">
-                ${message}
-            </div>
+            <div class="toast-body">${message}</div>
             <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
         </div>
     `;
-    
+
     document.body.appendChild(toast);
     const bsToast = new bootstrap.Toast(toast);
     bsToast.show();
-    
-    // Remove from DOM after hiding
+
     toast.addEventListener('hidden.bs.toast', () => {
         document.body.removeChild(toast);
     });
 }
 
+function showError(message) {
+    showToast(message, 'bg-danger');
+}
+
 function showSuccess(message) {
-    // Create toast for success messages
-    const toast = document.createElement('div');
-    toast.className = 'toast align-items-center text-white bg-success border-0 position-fixed top-0 end-0 m-3';
-    toast.style.zIndex = '9999';
-    toast.innerHTML = `
-        <div class="d-flex">
-            <div class="toast-body">
-                ${message}
-            </div>
-            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-        </div>
-    `;
-    
-    document.body.appendChild(toast);
-    const bsToast = new bootstrap.Toast(toast);
-    bsToast.show();
-    
-    // Remove from DOM after hiding
-    toast.addEventListener('hidden.bs.toast', () => {
-        document.body.removeChild(toast);
-    });
+    showToast(message, 'bg-success');
 }
 
 function showLoading(show = true) {

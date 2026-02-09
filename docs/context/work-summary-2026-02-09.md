@@ -126,3 +126,92 @@ All data now lives in the single `sessions` table:
 ## Version
 
 Bumped from 1.1.0 to 2.0.0
+
+---
+
+## Server Deployment Session (Same Day)
+
+### Port Fix
+- `dist/server.js` had stale default port `3000` while Apache proxy expects `3721`
+- Fixed `src/server.ts` to default to port `3721` (`process.env.PORT || 3721`)
+- Root cause: previous deploys via WinSCP had the fix on the server but it was never committed to the repo
+
+### Deployment Issues
+- Repo is at `/home/dave/repos/pttracker`, deploy target is `/home/dave/pokertracker`
+- Server had `cp` aliased to `cp -i` (interactive), causing deploys to silently fail when not piped through `yes` — must use `/bin/cp -rf` to force overwrite
+- Copy-based deploys don't remove deleted files — stale `import.html` and import-related dist files remained on server after v2.0.0 removed the import feature; cleaned up manually
+
+### Branch Consolidation
+- Laptop pushed v2.0.0 to `origin/master`, server repo tracked `origin/main`
+- Merged `origin/master` into local `main`, committed port fix, pushed to `origin/main`
+- Both branches now have all changes; `master` branch on GitHub can be deleted
+
+### Mobile UX Assessment
+- Wrote `docs/work/mobile-ux-assessment.md` analyzing all mobile usability issues
+- Key findings: sessions table unusable on mobile (9 columns), chart controls overflow, live session modal not optimized, form fields too narrow, PWA files missing
+- User-directed simplifications:
+  - Rename "Current Session" tab → "Summary"
+  - Remove "New Cash Game" / "New Tournament" buttons and live session tracking entirely (user only adds completed results after playing)
+  - Promote "Add Completed Session" as the primary action
+
+### Mobile UX Implementation
+Implemented all P0-P2 items from the mobile assessment:
+
+**P0 — UX Simplification:**
+- Renamed "Current Session" tab → "Summary"
+- Removed: New Session Modal, Live Session Tracker Modal, Cash Out Modal, New Cash/Tournament buttons, Active Sessions section/stat card
+- Promoted "Add Completed Session" to primary `btn-success btn-lg`, "Online Deposit/Withdrawal" to secondary `btn-lg`
+- Removed all live session JS (timer, hand notes, minimize, export, ~460 lines)
+- Removed dead API methods (createSession, cashOutSession, addHandNote, getHandNotes, deleteHandNote)
+
+**P0 — Sessions Table → Mobile Cards:**
+- Desktop table hidden on mobile (`d-none d-md-block`), mobile card list shown (`d-md-none`)
+- Each card shows: type badge, date, location/game, profit (color-coded), running total, edit/delete buttons
+
+**P0 — Chart Controls Overflow:**
+- Restructured chart header: title + controls now use `flex-column` on mobile, `flex-row` on desktop
+- Filter and period button groups wrap cleanly via `flex-wrap`
+
+**P1 — Form Fields Full-Width on Mobile:**
+- All `col-6` form fields in Completed Session and Edit Session modals changed to `col-12 col-sm-6`
+- Added `mb-2 mb-sm-0` spacing between stacked fields
+
+**P1 — Monthly/Yearly Tables → Mobile Cards:**
+- Desktop tables hidden on mobile, replaced with card layout showing month/year label, total P/L, category breakdown
+- Both monthly and yearly views render mobile cards
+
+**P1 — P&L Summary Stats Responsive:**
+- Switched to 2x2 grid on mobile (`col-6 col-md-3`), compact labels
+
+**P2 — Modal Fullscreen on Mobile:**
+- Added `modal-fullscreen-sm-down` to Completed Session, Edit Session, and Online Transaction modals
+
+**P2 — Filter Button Wrapping:**
+- P&L filter buttons switched from `btn-group` to `d-flex flex-wrap gap-1`
+
+**P2 — Toast Position:**
+- Toasts now appear at bottom-center on mobile, top-right on desktop
+
+**P2 — Footer Compact:**
+- Reduced footer margin/padding on mobile (`mt-3 mt-md-5 pt-2 pt-md-3`)
+
+**P2 — CSS Polish:**
+- Compact stat cards and nav tabs on mobile
+- Added mobile card styles for sessions and monthly/yearly views
+- Removed all live session CSS (~90 lines: hand notes, minimized button, timer)
+
+**Files modified:** `index.html`, `app.js`, `api.js`, `styles.css`
+**Lines removed:** ~680 (HTML modals, live session JS, dead API methods, live session CSS)
+
+### Online Transactions vs Sessions Differentiation
+
+Online deposits/withdrawals are money movement, not poker sessions. Updated backend and frontend to treat them separately:
+
+**Backend (`src/database/db.ts`):**
+- `getSessionStats()`: Excludes `game_type = 'online'` from session count, win rate, and hourly rate when viewing all categories
+- `getMonthlyTotals()` / `getYearlySummary()`: `totalSessions` now counts only cash + tournament; online count returned as `onlineTransactions`
+
+**Frontend:**
+- P&L summary stats (sessions, avg session, total hours) exclude online transactions from counts
+- Desktop monthly/yearly tables: Online column header shows "Txns" instead of "#"
+- Mobile month cards: Show "X sessions, Y txn" with distinct labels

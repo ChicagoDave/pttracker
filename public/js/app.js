@@ -10,9 +10,6 @@ class PokerTracker {
         this.stats = {};
         this.config = {};
         this.calculatedDuration = undefined;
-        this.liveSession = null;
-        this.liveSessionTimer = null;
-        this.handNotes = [];
         this.yearProgressChart = null;
         this.currentFilter = 'all';
         this.chartFilter = 'all';
@@ -55,15 +52,6 @@ class PokerTracker {
     }
 
     setupEventListeners() {
-        // New session buttons
-        document.getElementById('newCashBtn').addEventListener('click', () => {
-            this.openNewSessionModal('cash');
-        });
-
-        document.getElementById('newTournamentBtn').addEventListener('click', () => {
-            this.openNewSessionModal('tournament');
-        });
-
         // Add completed session button
         document.getElementById('addCompletedBtn').addEventListener('click', () => {
             this.openCompletedSessionModal();
@@ -77,16 +65,6 @@ class PokerTracker {
         // Save online transaction button
         document.getElementById('saveOnlineTransactionBtn').addEventListener('click', () => {
             this.saveOnlineTransaction();
-        });
-
-        // Start session button
-        document.getElementById('startSessionBtn').addEventListener('click', () => {
-            this.createSession();
-        });
-
-        // Cash out button
-        document.getElementById('confirmCashOutBtn').addEventListener('click', () => {
-            this.cashOutSession();
         });
 
         // Save completed session button
@@ -109,22 +87,18 @@ class PokerTracker {
             this.logout();
         });
 
-        // Form validation
-        document.getElementById('buyIn').addEventListener('input', this.validateBuyIn);
-        document.getElementById('cashOutAmount').addEventListener('input', this.validateCashOut);
-        
         // Completed session form validation and calculations
         document.getElementById('completedBuyIn').addEventListener('input', this.updateCompletedSessionCalc);
         document.getElementById('completedCashOut').addEventListener('input', this.updateCompletedSessionCalc);
         document.getElementById('startDateTime').addEventListener('change', this.updateCompletedSessionCalc);
         document.getElementById('endDateTime').addEventListener('change', this.updateCompletedSessionCalc);
-        
+
         // Edit session form validation and calculations
         document.getElementById('editBuyIn').addEventListener('input', this.updateEditSessionCalc.bind(this));
         document.getElementById('editCashOut').addEventListener('input', this.updateEditSessionCalc.bind(this));
         document.getElementById('editStartDateTime').addEventListener('change', this.updateEditSessionCalc.bind(this));
         document.getElementById('editEndDateTime').addEventListener('change', this.updateEditSessionCalc.bind(this));
-        
+
         // Chart period selector
         document.querySelectorAll('input[name="chartPeriod"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
@@ -132,7 +106,7 @@ class PokerTracker {
                 this.updateProgressChart();
             });
         });
-        
+
         // Tab change event
         document.querySelectorAll('#mainTabs button[data-bs-toggle="tab"]').forEach(tab => {
             tab.addEventListener('shown.bs.tab', async () => {
@@ -144,7 +118,7 @@ class PokerTracker {
                 }
             });
         });
-        
+
         // Filter buttons
         document.querySelectorAll('input[name="transactionFilter"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
@@ -152,7 +126,7 @@ class PokerTracker {
                 this.updateSessionsTable();
             });
         });
-        
+
         // Chart filter buttons
         document.querySelectorAll('input[name="chartFilter"]').forEach(radio => {
             radio.addEventListener('change', (e) => {
@@ -160,25 +134,6 @@ class PokerTracker {
                 this.updateProgressChart();
             });
         });
-    }
-
-    openNewSessionModal(gameType) {
-        document.getElementById('gameType').value = gameType;
-        document.querySelector('#newSessionModal .modal-title').textContent = 
-            `New ${gameType === 'cash' ? 'Cash Game' : 'Tournament'}`;
-        
-        // Reset form
-        document.getElementById('newSessionForm').reset();
-        
-        // Set defaults after a brief delay to ensure dropdowns are populated
-        setTimeout(() => {
-            document.getElementById('location').value = 'Rivers';
-            document.getElementById('game').value = 'NLHE';
-            document.getElementById('blinds').value = '$1/$3';
-        }, 50);
-        
-        const modal = new bootstrap.Modal(document.getElementById('newSessionModal'));
-        modal.show();
     }
 
     openCompletedSessionModal() {
@@ -241,17 +196,14 @@ class PokerTracker {
 
     populateDropdowns() {
         // Populate location dropdowns
-        this.populateSelect('location', this.config.casinos);
         this.populateSelect('completedLocation', this.config.casinos);
         this.populateSelect('editLocation', this.config.casinos);
-        
+
         // Populate game dropdowns
-        this.populateSelect('game', this.config.games);
         this.populateSelect('completedGame', this.config.games);
         this.populateSelect('editGame', this.config.games);
-        
+
         // Populate blinds dropdowns
-        this.populateSelect('blinds', this.config.blinds);
         this.populateSelect('completedBlinds', this.config.blinds);
         this.populateSelect('editBlinds', this.config.blinds);
     }
@@ -290,54 +242,6 @@ class PokerTracker {
             select.value = 'NLHE';
         } else if (elementId.includes('blinds') || elementId === 'blinds') {
             select.value = '$1/$3';
-        }
-    }
-
-    async createSession() {
-        const gameType = document.getElementById('gameType').value;
-        const buyIn = parseFloat(document.getElementById('buyIn').value);
-        const location = document.getElementById('location').value;
-        const game = document.getElementById('game').value;
-        const blinds = document.getElementById('blinds').value;
-        const notes = document.getElementById('notes').value.trim();
-
-        if (!buyIn || buyIn <= 0) {
-            showError('Please enter a valid buy-in amount');
-            return;
-        }
-
-        try {
-            showLoading(true);
-            
-            const sessionData = {
-                gameType,
-                buyIn,
-                location: location || undefined,
-                game: game || undefined,
-                blinds: blinds || undefined,
-                notes: notes || undefined
-            };
-
-            await window.pokerAPI.createSession(sessionData);
-            
-            // Close modal
-            const modal = bootstrap.Modal.getInstance(document.getElementById('newSessionModal'));
-            modal.hide();
-            
-            showSuccess('Session started successfully!');
-            await this.loadData();
-            
-            // Open live session tracker for the new session
-            const newSession = this.sessions.find(s => s.isActive && 
-                s.gameType === gameType && 
-                s.buyIn === buyIn);
-            if (newSession) {
-                this.openLiveSessionTracker(newSession.id);
-            }
-        } catch (error) {
-            showError('Failed to start session: ' + error.message);
-        } finally {
-            showLoading(false);
         }
     }
 
@@ -471,19 +375,11 @@ class PokerTracker {
         }
         if (session.endDate) {
             document.getElementById('editEndDateTime').value = this.formatDateTimeLocal(new Date(session.endDate));
-        } else if (!session.isActive) {
-            // For completed sessions without endDate, estimate based on duration
+        } else {
+            // For sessions without endDate, estimate based on duration
             const startDate = new Date(session.date);
             const endDate = new Date(startDate.getTime() + (session.duration || 240) * 60000);
             document.getElementById('editEndDateTime').value = this.formatDateTimeLocal(endDate);
-        }
-        
-        // Show/hide date fields based on session status
-        const dateTimeRow = document.getElementById('editDateTimeRow');
-        if (session.isActive) {
-            dateTimeRow.style.display = 'none';
-        } else {
-            dateTimeRow.style.display = 'block';
         }
         
         // Update calculations
@@ -601,73 +497,6 @@ class PokerTracker {
         }
     }
 
-    openCashOutModal(sessionId) {
-        const session = this.sessions.find(s => s.id === sessionId);
-        if (!session) return;
-
-        document.getElementById('cashOutSessionId').value = sessionId;
-        document.getElementById('cashOutAmount').value = '';
-        
-        // Calculate automatic duration
-        const startTime = new Date(session.date);
-        const now = new Date();
-        const autoDuration = Math.round((now.getTime() - startTime.getTime()) / (1000 * 60));
-        document.getElementById('duration').value = autoDuration;
-        
-        document.getElementById('cashOutNotes').value = session.notes || '';
-
-        const modal = new bootstrap.Modal(document.getElementById('cashOutModal'));
-        modal.show();
-    }
-
-    async cashOutSession() {
-        const sessionId = parseInt(document.getElementById('cashOutSessionId').value);
-        const cashOut = parseFloat(document.getElementById('cashOutAmount').value);
-        let duration = parseInt(document.getElementById('duration').value) || undefined;
-        const notes = document.getElementById('cashOutNotes').value.trim();
-
-        if (cashOut === undefined || cashOut === null || isNaN(cashOut)) {
-            showError('Please enter a valid cash out amount');
-            return;
-        }
-        
-        if (cashOut < 0) {
-            showError('Cash out amount cannot be negative');
-            return;
-        }
-
-        try {
-            showLoading(true);
-            
-            // Get the session to calculate duration if not provided
-            const session = this.sessions.find(s => s.id === sessionId);
-            if (!duration && session) {
-                const startTime = new Date(session.date);
-                const now = new Date();
-                duration = Math.round((now.getTime() - startTime.getTime()) / (1000 * 60));
-            }
-            
-            const cashOutData = {
-                cashOut,
-                duration,
-                notes: notes || undefined
-            };
-
-            await window.pokerAPI.cashOutSession(sessionId, cashOutData);
-            
-            // Close modal
-            const modal = bootstrap.Modal.getInstance(document.getElementById('cashOutModal'));
-            modal.hide();
-            
-            showSuccess('Session cashed out successfully!');
-            await this.loadData();
-        } catch (error) {
-            showError('Failed to cash out session: ' + error.message);
-        } finally {
-            showLoading(false);
-        }
-    }
-
     async deleteSession(sessionId) {
         if (!confirm('Are you sure you want to delete this session?')) {
             return;
@@ -713,8 +542,7 @@ class PokerTracker {
 
     updateUI() {
         this.updateStats();
-        this.updateActiveSessions();
-        
+
         // Check if history tab is active
         const historyTab = document.querySelector('#history-tab');
         if (historyTab && historyTab.classList.contains('active')) {
@@ -723,13 +551,12 @@ class PokerTracker {
     }
 
     updateStats() {
-        const { totalSessions, winRate, hourlyRate, activeSessions } = this.stats;
+        const { totalSessions, winRate, hourlyRate } = this.stats;
 
         // Update stat cards
         document.getElementById('totalSessions').textContent = totalSessions;
         document.getElementById('winRate').textContent = `${Math.round(winRate)}%`;
         document.getElementById('hourlyRate').textContent = formatCurrency(hourlyRate);
-        document.getElementById('activeSessions').textContent = activeSessions;
     }
 
     async loadTotals() {
@@ -752,40 +579,27 @@ class PokerTracker {
         }
     }
 
-    updateActiveSessions() {
-        const activeSessions = this.sessions.filter(s => s.isActive);
-        const container = document.getElementById('activeSessions-container');
-        const list = document.getElementById('activeSessionsList');
-
-        if (activeSessions.length === 0) {
-            container.style.display = 'none';
-            return;
-        }
-
-        container.style.display = 'block';
-        list.innerHTML = activeSessions.map(session => this.createSessionCard(session, true)).join('');
-    }
-
     updateSessionsTable() {
         const tbody = document.getElementById('sessionsTableBody');
-        
+        const cardList = document.getElementById('sessionsCardList');
+
         // Filter sessions based on current filter
         let displaySessions = this.sessions.filter(s => !s.isActive);
-        
+
         if (this.currentFilter !== 'all') {
             displaySessions = displaySessions.filter(s => s.gameType === this.currentFilter);
         }
 
         if (displaySessions.length === 0) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="9" class="text-center py-5">
-                        <h5>No ${this.currentFilter === 'all' ? 'sessions' : this.currentFilter + ' sessions'} found</h5>
-                        <p>Start tracking your poker sessions to see data here.</p>
-                    </td>
-                </tr>
+            const emptyMsg = `
+                <div class="text-center py-5">
+                    <h5>No ${this.currentFilter === 'all' ? 'sessions' : this.currentFilter + ' sessions'} found</h5>
+                    <p>Start tracking your poker sessions to see data here.</p>
+                </div>
             `;
-            
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-5"><h5>No ${this.currentFilter === 'all' ? 'sessions' : this.currentFilter + ' sessions'} found</h5><p>Start tracking your poker sessions to see data here.</p></td></tr>`;
+            cardList.innerHTML = emptyMsg;
+
             // Update summary to show zeros
             document.getElementById('summaryTotalProfit').textContent = formatCurrency(0);
             document.getElementById('summaryTotalProfit').className = 'text-muted mb-0';
@@ -797,7 +611,7 @@ class PokerTracker {
         }
 
         // Sort sessions by date (newest first) and calculate running totals
-        const sortedSessions = displaySessions.sort((a, b) => 
+        const sortedSessions = displaySessions.sort((a, b) =>
             new Date(b.date) - new Date(a.date)
         );
 
@@ -808,11 +622,13 @@ class PokerTracker {
             return { ...session, runningTotal };
         }).reverse(); // Reverse back to newest first for display
 
-        // Update summary stats based on filter
+        // Update summary stats based on filter (exclude online transactions from session counts)
         const totalProfit = sessionsWithRunningTotal.reduce((sum, s) => sum + (s.profit || 0), 0);
-        const totalSessions = sessionsWithRunningTotal.length;
-        const avgSession = totalSessions > 0 ? totalProfit / totalSessions : 0;
-        const totalHours = sessionsWithRunningTotal.reduce((sum, s) => sum + ((s.duration || 0) / 60), 0);
+        const realSessions = sessionsWithRunningTotal.filter(s => s.gameType !== 'online');
+        const totalSessions = realSessions.length;
+        const sessionProfit = realSessions.reduce((sum, s) => sum + (s.profit || 0), 0);
+        const avgSession = totalSessions > 0 ? sessionProfit / totalSessions : 0;
+        const totalHours = realSessions.reduce((sum, s) => sum + ((s.duration || 0) / 60), 0);
 
         document.getElementById('summaryTotalProfit').textContent = formatCurrency(totalProfit);
         document.getElementById('summaryTotalProfit').className = totalProfit >= 0 ? 'text-success mb-0' : 'text-danger mb-0';
@@ -821,8 +637,11 @@ class PokerTracker {
         document.getElementById('summaryAvgSession').className = avgSession >= 0 ? 'text-success mb-0' : 'text-danger mb-0';
         document.getElementById('summaryTotalHours').textContent = `${Math.round(totalHours)}h`;
 
-        // Create table rows
+        // Desktop table rows
         tbody.innerHTML = sessionsWithRunningTotal.map(session => this.createSessionTableRow(session)).join('');
+
+        // Mobile card list
+        cardList.innerHTML = sessionsWithRunningTotal.map(session => this.createMobileSessionCard(session)).join('');
     }
 
     createSessionTableRow(session) {
@@ -868,47 +687,42 @@ class PokerTracker {
         `;
     }
 
-    createSessionCard(session, isActive) {
+    createMobileSessionCard(session) {
         const profit = session.profit || 0;
-        const profitClass = profit >= 0 ? 'positive' : 'negative';
-        const cardClass = isActive ? 'session-item card active-session' : 'session-item card';
+        const profitClass = profit >= 0 ? 'text-success' : 'text-danger';
+
+        let typeBadge;
+        if (session.gameType === 'online') {
+            const subLabel = session.subType === 'withdrawal' ? 'Withdrawal' : 'Deposit';
+            typeBadge = `<span class="badge bg-info">${subLabel}</span>`;
+        } else {
+            typeBadge = `<span class="badge ${session.gameType === 'cash' ? 'bg-success' : 'bg-primary'}">${session.gameType === 'cash' ? 'Cash' : 'Tourn'}</span>`;
+        }
+
+        const isOnline = session.gameType === 'online';
 
         return `
-            <div class="${cardClass} fade-in">
-                <div class="card-body">
-                    <div class="row align-items-center">
-                        <div class="col-8">
-                            <div class="d-flex align-items-center mb-1">
-                                <span class="game-type-badge ${session.gameType === 'cash' ? 'cash-game' : 'tournament'}">
-                                    ${session.gameType === 'cash' ? 'Cash' : 'Tournament'}
-                                </span>
-                                ${session.location ? `<span class="ms-2 session-details">${session.location}</span>` : ''}
+            <div class="card mb-2 mobile-session-card">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-start">
+                        <div class="flex-grow-1 me-2">
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                ${typeBadge}
+                                <small class="text-muted">${formatDate(session.date)}</small>
                             </div>
-                            <div class="session-date">${formatDate(session.date)}</div>
                             <div class="session-details">
-                                Buy-in: ${formatCurrency(session.buyIn)}
-                                ${session.game ? ` • ${session.game}` : ''}
-                                ${session.blinds ? ` • ${session.blinds}` : ''}
-                                ${session.duration ? ` • ${formatDuration(session.duration)}` : ''}
+                                ${session.location ? session.location : ''}${!isOnline && session.game ? ` • ${session.game}` : ''}${!isOnline && session.blinds ? ` • ${session.blinds}` : ''}
                             </div>
-                            ${session.notes ? `<div class="session-details mt-1"><small>${session.notes}</small></div>` : ''}
+                            ${!isOnline ? `<div class="session-details">Buy-in: ${formatCurrency(session.buyIn)}${session.duration ? ` • ${formatDuration(session.duration)}` : ''}</div>` : ''}
                         </div>
-                        <div class="col-4 text-end">
-                            ${isActive ? 
-                                `<button class="btn cash-out-btn btn-sm mb-1" onclick="app.openCashOutModal(${session.id})">
-                                    Cash Out
-                                </button>` :
-                                `<div class="session-profit ${profitClass}">${formatCurrency(profit)}</div>`
-                            }
-                            <div>
-                                <button class="btn btn-outline-primary btn-sm me-1" onclick="app.openEditSessionModal(${session.id})" title="Edit session">
-                                    Edit
-                                </button>
-                                <button class="delete-btn" onclick="app.deleteSession(${session.id})" title="Delete session">
-                                    Delete
-                                </button>
-                            </div>
+                        <div class="text-end">
+                            <div class="fw-bold ${profitClass}" style="font-size: 1.1rem;">${formatCurrency(profit)}</div>
+                            <small class="text-muted">${formatCurrency(session.runningTotal)}</small>
                         </div>
+                    </div>
+                    <div class="d-flex justify-content-end gap-2 mt-1">
+                        <button class="btn btn-sm btn-outline-primary" onclick="app.openEditSessionModal(${session.id})">Edit</button>
+                        <button class="btn btn-sm btn-outline-danger" onclick="app.deleteSession(${session.id})">Delete</button>
                     </div>
                 </div>
             </div>
@@ -1045,18 +859,17 @@ class PokerTracker {
 
     renderMonthlyTotals(data) {
         const tbody = document.getElementById('monthlyTotalsBody');
+        const cardContainer = document.getElementById('monthlyTotalsCards');
 
         if (!data || data.length === 0) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="9" class="text-center py-4 text-muted">No data available</td>
-                </tr>
-            `;
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">No data available</td></tr>`;
+            cardContainer.innerHTML = `<div class="text-center py-4 text-muted">No data available</div>`;
             return;
         }
 
         const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
+        // Desktop table
         tbody.innerHTML = data.map(row => {
             const [year, month] = row.month.split('-');
             const monthLabel = `${monthNames[parseInt(month) - 1]} ${year}`;
@@ -1069,26 +882,33 @@ class PokerTracker {
                     <td class="text-end border-start ${this.profitClass(row.tournament)}">${formatCurrency(row.tournament || 0)}</td>
                     <td class="text-end text-muted">${row.tournamentSessions || 0}</td>
                     <td class="text-end border-start ${this.profitClass(row.online)}">${formatCurrency(row.online || 0)}</td>
-                    <td class="text-end text-muted">${row.onlineSessions || 0}</td>
+                    <td class="text-end text-muted">${row.onlineTransactions || 0}</td>
                     <td class="text-end border-start fw-bold ${this.profitClass(row.total)}">${formatCurrency(row.total || 0)}</td>
                     <td class="text-end fw-bold">${row.totalSessions || 0}</td>
                 </tr>
             `;
         }).join('');
+
+        // Mobile cards
+        cardContainer.innerHTML = data.map(row => {
+            const [year, month] = row.month.split('-');
+            const monthLabel = `${monthNames[parseInt(month) - 1]} ${year}`;
+
+            return this.createMobileMonthCard(monthLabel, row);
+        }).join('');
     }
 
     renderYearlySummary(data) {
         const tbody = document.getElementById('yearlySummaryBody');
+        const cardContainer = document.getElementById('yearlySummaryCards');
 
         if (!data || data.length === 0) {
-            tbody.innerHTML = `
-                <tr>
-                    <td colspan="9" class="text-center py-4 text-muted">No data available</td>
-                </tr>
-            `;
+            tbody.innerHTML = `<tr><td colspan="9" class="text-center py-4 text-muted">No data available</td></tr>`;
+            if (cardContainer) cardContainer.innerHTML = `<div class="text-center py-4 text-muted">No data available</div>`;
             return;
         }
 
+        // Desktop table
         tbody.innerHTML = data.map(row => {
             return `
                 <tr>
@@ -1098,319 +918,50 @@ class PokerTracker {
                     <td class="text-end border-start ${this.profitClass(row.tournament)}">${formatCurrency(row.tournament || 0)}</td>
                     <td class="text-end text-muted">${row.tournamentSessions || 0}</td>
                     <td class="text-end border-start ${this.profitClass(row.online)}">${formatCurrency(row.online || 0)}</td>
-                    <td class="text-end text-muted">${row.onlineSessions || 0}</td>
+                    <td class="text-end text-muted">${row.onlineTransactions || 0}</td>
                     <td class="text-end border-start fw-bold ${this.profitClass(row.total)}">${formatCurrency(row.total || 0)}</td>
                     <td class="text-end fw-bold">${row.totalSessions || 0}</td>
                 </tr>
             `;
         }).join('');
+
+        // Mobile cards
+        if (cardContainer) {
+            cardContainer.innerHTML = data.map(row => {
+                return this.createMobileMonthCard(row.year, row);
+            }).join('');
+        }
+    }
+
+    createMobileMonthCard(label, row) {
+        const totalClass = this.profitClass(row.total);
+        const categories = [];
+        if (row.cash) categories.push(`<span class="${this.profitClass(row.cash)}">Cash: ${formatCurrency(row.cash)}</span> <small class="text-muted">(${row.cashSessions || 0})</small>`);
+        if (row.tournament) categories.push(`<span class="${this.profitClass(row.tournament)}">Tourn: ${formatCurrency(row.tournament)}</span> <small class="text-muted">(${row.tournamentSessions || 0})</small>`);
+        if (row.online) categories.push(`<span class="${this.profitClass(row.online)}">Online: ${formatCurrency(row.online)}</span> <small class="text-muted">(${row.onlineTransactions || 0} txn)</small>`);
+
+        const sessionLabel = row.totalSessions === 1 ? 'session' : 'sessions';
+        const txnNote = row.onlineTransactions ? `, ${row.onlineTransactions} txn` : '';
+
+        return `
+            <div class="card mb-2 mobile-month-card">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <strong>${label}</strong>
+                        <span class="fw-bold ${totalClass}" style="font-size: 1.1rem;">${formatCurrency(row.total || 0)}</span>
+                    </div>
+                    <div class="d-flex flex-wrap gap-3" style="font-size: 0.85rem;">
+                        ${categories.join('')}
+                    </div>
+                    <small class="text-muted">${row.totalSessions || 0} ${sessionLabel}${txnNote}</small>
+                </div>
+            </div>
+        `;
     }
 
     profitClass(value) {
         if (!value || value === 0) return 'text-muted';
         return value > 0 ? 'text-success' : 'text-danger';
-    }
-
-    validateBuyIn() {
-        const input = document.getElementById('buyIn');
-        const value = parseFloat(input.value);
-        
-        if (value <= 0) {
-            input.setCustomValidity('Buy-in must be greater than 0');
-        } else {
-            input.setCustomValidity('');
-        }
-    }
-
-    // Live Session Tracker Methods
-    openLiveSessionTracker(sessionId) {
-        const session = this.sessions.find(s => s.id === sessionId);
-        if (!session || !session.isActive) return;
-
-        this.liveSession = session;
-        this.handNotes = [];
-        
-        // Populate session info
-        document.getElementById('liveSessionType').textContent = 
-            session.gameType === 'cash' ? 'Cash Game' : 'Tournament';
-        document.getElementById('liveSessionBuyIn').textContent = formatCurrency(session.buyIn);
-        document.getElementById('liveSessionLocation').textContent = session.location || '-';
-        document.getElementById('liveSessionGame').textContent = session.game || '-';
-        document.getElementById('liveSessionBlinds').textContent = session.blinds || '-';
-        
-        // Load existing hand notes
-        this.loadHandNotes();
-        
-        // Start timer
-        this.startLiveSessionTimer();
-        
-        // Setup event listeners
-        this.setupLiveSessionListeners();
-        
-        const modal = new bootstrap.Modal(document.getElementById('liveSessionModal'));
-        modal.show();
-    }
-
-    setupLiveSessionListeners() {
-        // Character counter for hand note
-        const handNoteText = document.getElementById('handNoteText');
-        const handNoteCount = document.getElementById('handNoteCount');
-        
-        handNoteText.addEventListener('input', () => {
-            const count = handNoteText.value.length;
-            handNoteCount.textContent = `${count}/500 characters`;
-            if (count > 500) {
-                handNoteCount.classList.add('text-danger');
-            } else {
-                handNoteCount.classList.remove('text-danger');
-            }
-        });
-        
-        // Add hand note button
-        document.getElementById('addHandNoteBtn').onclick = () => {
-            this.addHandNote();
-        };
-        
-        // Minimize button
-        document.getElementById('minimizeLiveSession').onclick = () => {
-            this.minimizeLiveSession();
-        };
-        
-        // Cash out from live session
-        document.getElementById('cashOutFromLiveBtn').onclick = () => {
-            this.cashOutFromLiveSession();
-        };
-        
-        // Export hand notes
-        document.getElementById('exportHandNotesBtn').onclick = () => {
-            this.exportHandNotes();
-        };
-    }
-
-    startLiveSessionTimer() {
-        if (this.liveSessionTimer) {
-            clearInterval(this.liveSessionTimer);
-        }
-        
-        const updateTimer = () => {
-            if (this.liveSession) {
-                const startTime = new Date(this.liveSession.date);
-                const now = new Date();
-                const duration = Math.floor((now.getTime() - startTime.getTime()) / 1000);
-                
-                const hours = Math.floor(duration / 3600);
-                const minutes = Math.floor((duration % 3600) / 60);
-                const seconds = duration % 60;
-                
-                const timerText = hours > 0 ? 
-                    `${hours}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}` :
-                    `${minutes}:${seconds.toString().padStart(2, '0')}`;
-                
-                document.getElementById('liveSessionTimer').textContent = timerText;
-                document.getElementById('liveSessionDuration').textContent = formatDuration(Math.floor(duration / 60));
-            }
-        };
-        
-        updateTimer();
-        this.liveSessionTimer = setInterval(updateTimer, 1000);
-    }
-
-    async loadHandNotes() {
-        if (!this.liveSession) return;
-        
-        try {
-            this.handNotes = await window.pokerAPI.getHandNotes(this.liveSession.id);
-            this.updateHandNotesList();
-        } catch (error) {
-            console.error('Failed to load hand notes:', error);
-        }
-    }
-
-    async addHandNote() {
-        if (!this.liveSession) return;
-        
-        const handCards = document.getElementById('handCards').value.trim();
-        const position = document.getElementById('handPosition').value;
-        const result = document.getElementById('handResult').value;
-        const noteText = document.getElementById('handNoteText').value.trim();
-        
-        if (!noteText) {
-            showError('Please enter a hand note');
-            return;
-        }
-        
-        if (noteText.length > 500) {
-            showError('Hand note must be 500 characters or less');
-            return;
-        }
-        
-        try {
-            const handNote = await window.pokerAPI.addHandNote(this.liveSession.id, {
-                handCards: handCards || undefined,
-                position: position || undefined,
-                result: result || undefined,
-                noteText
-            });
-            
-            this.handNotes.push(handNote);
-            this.updateHandNotesList();
-            
-            // Clear form
-            document.getElementById('handNoteForm').reset();
-            document.getElementById('handNoteCount').textContent = '0/500 characters';
-            
-            showSuccess('Hand note added!');
-        } catch (error) {
-            showError('Failed to add hand note: ' + error.message);
-        }
-    }
-
-    updateHandNotesList() {
-        const container = document.getElementById('handNotesList');
-        document.getElementById('liveHandCount').textContent = this.handNotes.length;
-        
-        if (this.handNotes.length === 0) {
-            container.innerHTML = `
-                <div class="text-center text-muted p-3">
-                    <p>No hand notes yet. Add your first hand above!</p>
-                </div>
-            `;
-            return;
-        }
-        
-        container.innerHTML = this.handNotes.map(note => this.createHandNoteItem(note)).join('');
-    }
-
-    createHandNoteItem(note) {
-        const timestamp = new Date(note.timestamp).toLocaleTimeString('en-US', {
-            hour: 'numeric',
-            minute: '2-digit',
-            hour12: true
-        });
-        
-        return `
-            <div class="hand-note-item">
-                <div class="d-flex justify-content-between align-items-start mb-1">
-                    <div class="hand-meta">
-                        ${note.handCards ? `<span class="hand-cards">${note.handCards}</span>` : ''}
-                        ${note.position ? `<span class="hand-position ms-1">${note.position}</span>` : ''}
-                        ${note.result ? `<span class="hand-result ms-1 ${note.result}">${note.result.toUpperCase()}</span>` : ''}
-                    </div>
-                    <div class="d-flex align-items-center">
-                        <small class="text-muted me-2">${timestamp}</small>
-                        <button class="btn btn-sm btn-outline-danger" onclick="app.deleteHandNote(${note.id})" title="Delete note">
-                            ×
-                        </button>
-                    </div>
-                </div>
-                <div class="hand-note-text">${note.noteText}</div>
-            </div>
-        `;
-    }
-
-    async deleteHandNote(noteId) {
-        if (!confirm('Delete this hand note?')) return;
-        
-        try {
-            await window.pokerAPI.deleteHandNote(noteId);
-            this.handNotes = this.handNotes.filter(note => note.id !== noteId);
-            this.updateHandNotesList();
-            showSuccess('Hand note deleted');
-        } catch (error) {
-            showError('Failed to delete hand note: ' + error.message);
-        }
-    }
-
-    minimizeLiveSession() {
-        const modal = bootstrap.Modal.getInstance(document.getElementById('liveSessionModal'));
-        modal.hide();
-        
-        // Create minimized button
-        const minimizedBtn = document.createElement('button');
-        minimizedBtn.className = 'minimized-live-session';
-        minimizedBtn.innerHTML = `
-            <span class="navbar-icon">♠</span> Live Session
-            <div style="font-size: 0.8rem;" id="minimizedTimer">0:00</div>
-        `;
-        minimizedBtn.onclick = () => {
-            document.body.removeChild(minimizedBtn);
-            const modal = new bootstrap.Modal(document.getElementById('liveSessionModal'));
-            modal.show();
-        };
-        
-        document.body.appendChild(minimizedBtn);
-        
-        // Update minimized timer
-        const updateMinimizedTimer = () => {
-            const timerText = document.getElementById('liveSessionTimer').textContent;
-            const minimizedTimer = document.getElementById('minimizedTimer');
-            if (minimizedTimer) {
-                minimizedTimer.textContent = timerText;
-            }
-        };
-        
-        setInterval(updateMinimizedTimer, 1000);
-    }
-
-    cashOutFromLiveSession() {
-        if (!this.liveSession) return;
-        
-        // Hide live session modal
-        const liveModal = bootstrap.Modal.getInstance(document.getElementById('liveSessionModal'));
-        liveModal.hide();
-        
-        // Open cash out modal
-        this.openCashOutModal(this.liveSession.id);
-        
-        // Clean up live session
-        setTimeout(() => {
-            this.closeLiveSession();
-        }, 500);
-    }
-
-    closeLiveSession() {
-        if (this.liveSessionTimer) {
-            clearInterval(this.liveSessionTimer);
-            this.liveSessionTimer = null;
-        }
-        
-        this.liveSession = null;
-        this.handNotes = [];
-        
-        // Remove minimized button if it exists
-        const minimizedBtn = document.querySelector('.minimized-live-session');
-        if (minimizedBtn) {
-            document.body.removeChild(minimizedBtn);
-        }
-    }
-
-    exportHandNotes() {
-        if (this.handNotes.length === 0) {
-            showError('No hand notes to export');
-            return;
-        }
-        
-        const content = this.handNotes.map(note => {
-            const timestamp = new Date(note.timestamp).toLocaleString();
-            let line = `[${timestamp}]`;
-            if (note.handCards) line += ` ${note.handCards}`;
-            if (note.position) line += ` (${note.position})`;
-            if (note.result) line += ` [${note.result.toUpperCase()}]`;
-            line += `\n${note.noteText}\n`;
-            return line;
-        }).join('\n');
-        
-        const blob = new Blob([content], { type: 'text/plain' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `poker-session-${this.liveSession.id}-notes.txt`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        
-        showSuccess('Hand notes exported!');
     }
 
     async logout() {
@@ -1431,17 +982,6 @@ class PokerTracker {
         } catch (error) {
             console.error('Logout error:', error);
             showError('Logout failed');
-        }
-    }
-
-    validateCashOut() {
-        const input = document.getElementById('cashOutAmount');
-        const value = parseFloat(input.value);
-        
-        if (isNaN(value) || value < 0) {
-            input.setCustomValidity('Cash out amount cannot be negative');
-        } else {
-            input.setCustomValidity('');
         }
     }
 

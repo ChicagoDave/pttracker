@@ -452,6 +452,9 @@ export function getSessionStats(category?: string, year?: string): Promise<Sessi
     if (category && category !== 'all') {
       conditions.push('game_type = ?');
       params.push(category);
+    } else {
+      // Exclude online transactions from session stats — they're not poker sessions
+      conditions.push("game_type != 'online'");
     }
     if (year && year !== 'all') {
       conditions.push("strftime('%Y', date) = ?");
@@ -820,9 +823,9 @@ export function getMonthlyTotals(year?: string): Promise<any[]> {
         COALESCE(SUM(CASE WHEN game_type = 'tournament' THEN profit ELSE 0 END), 0) as tournament,
         COUNT(CASE WHEN game_type = 'tournament' THEN 1 END) as tournamentSessions,
         COALESCE(SUM(CASE WHEN game_type = 'online' THEN profit ELSE 0 END), 0) as online,
-        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineSessions,
+        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineTransactions,
         COALESCE(SUM(profit), 0) as total,
-        COUNT(*) as totalSessions
+        COUNT(CASE WHEN game_type != 'online' THEN 1 END) as totalSessions
       FROM sessions
       WHERE ${conditions.join(' AND ')}
       GROUP BY month
@@ -846,9 +849,9 @@ export function getYearlySummary(): Promise<any[]> {
         COALESCE(SUM(CASE WHEN game_type = 'tournament' THEN profit ELSE 0 END), 0) as tournament,
         COUNT(CASE WHEN game_type = 'tournament' THEN 1 END) as tournamentSessions,
         COALESCE(SUM(CASE WHEN game_type = 'online' THEN profit ELSE 0 END), 0) as online,
-        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineSessions,
+        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineTransactions,
         COALESCE(SUM(profit), 0) as total,
-        COUNT(*) as totalSessions
+        COUNT(CASE WHEN game_type != 'online' THEN 1 END) as totalSessions
       FROM sessions
       WHERE is_active = 0
       GROUP BY year
