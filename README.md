@@ -24,16 +24,23 @@ Deploy your own instance in minutes - no technical knowledge required!
 
 **Note:** Heroku's free tier spins down after 30 minutes of inactivity. Render's free tier spins down after 15 minutes. First request after spin-down takes ~30 seconds.
 
+## Screenshots
+
+| Summary | Profit & Loss | Monthly Totals |
+|---------|--------------|----------------|
+| ![Summary](docs/images/home-page.png) | ![Profit & Loss](docs/images/profit-loss.png) | ![Monthly Totals](docs/images/monthly.png) |
+
 ## Features
 
-- **Session Management**: Track cash games and tournaments
+- **Session Management**: Track cash games, tournaments, and online deposits/withdrawals
 - **Real-time Statistics**: Profit/loss, win rate, hourly rate
-- **Mobile-First Design**: Responsive interface for all devices
-- **Active Session Tracking**: Monitor ongoing games with easy cash-out
+- **Mobile-First Design**: Card layouts, fullscreen modals, responsive charts
+- **Category Filtering**: View stats by Cash, Tournament, or Online
+- **Year Filtering**: Filter all data by year or view all-time totals
+- **Monthly/Yearly Totals**: Per-category breakdowns with session and transaction counts
+- **Cumulative P&L Chart**: Per-session line chart with period and category filters
 - **User Authentication**: Secure login system with bcrypt password hashing
-- **CSV Import**: Import existing poker session data from CSV files
 - **Data Persistence**: SQLite database storage
-- **PWA Ready**: Can be installed on mobile devices
 
 ## Prerequisites
 
