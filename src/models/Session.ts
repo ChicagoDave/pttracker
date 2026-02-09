@@ -2,7 +2,8 @@ export interface Session {
   id?: number;
   date: string;
   endDate?: string;
-  gameType: 'cash' | 'tournament';
+  gameType: 'cash' | 'tournament' | 'online';
+  subType?: 'deposit' | 'withdrawal';
   buyIn: number;
   cashOut?: number;
   profit?: number;
@@ -50,6 +51,13 @@ export interface CreateCompletedSessionRequest {
   location?: string;
   game?: string;
   blinds?: string;
+  notes?: string;
+}
+
+export interface CreateOnlineTransactionRequest {
+  type: 'deposit' | 'withdrawal';
+  amount: number;
+  date: string;
   notes?: string;
 }
 

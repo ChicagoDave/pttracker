@@ -34,9 +34,10 @@ class PokerAPI {
     }
 
     // Get all sessions
-    async getSessions(includeImports = false) {
-        const endpoint = includeImports ? '/sessions?includeImports=true' : '/sessions';
-        return this.request(endpoint);
+    async getSessions(category = 'all', year = undefined) {
+        let url = `/sessions?category=${category}`;
+        if (year) url += `&year=${year}`;
+        return this.request(url);
     }
 
     // Create new session
@@ -79,8 +80,10 @@ class PokerAPI {
     }
 
     // Get statistics
-    async getStats() {
-        return this.request('/sessions/stats');
+    async getStats(category = 'all', year = undefined) {
+        let url = `/sessions/stats?category=${category}`;
+        if (year) url += `&year=${year}`;
+        return this.request(url);
     }
 
     // Get dropdown configuration
@@ -119,13 +122,37 @@ class PokerAPI {
     }
 
     // Get progress data for time period view
-    async getProgressData(period = '1m', filter = 'all') {
-        return this.request(`/sessions/progress/weekly?period=${period}&filter=${filter}`);
+    async getProgressData(period = '1m', category = 'all', year = undefined) {
+        let url = `/sessions/progress/weekly?period=${period}&category=${category}`;
+        if (year) url += `&year=${year}`;
+        return this.request(url);
     }
 
-    // Get totals (all, live, online)
-    async getTotals() {
-        return this.request('/sessions/totals');
+    // Get totals (all, cash, tournament, online)
+    async getTotals(year = undefined) {
+        let url = '/sessions/totals';
+        if (year) url += `?year=${year}`;
+        return this.request(url);
+    }
+
+    // Create online transaction (deposit/withdrawal)
+    async createOnlineTransaction(data) {
+        return this.request('/sessions/online', {
+            method: 'POST',
+            body: JSON.stringify(data),
+        });
+    }
+
+    // Get monthly totals
+    async getMonthlyTotals(year = undefined) {
+        let url = '/sessions/monthly-totals';
+        if (year) url += `?year=${year}`;
+        return this.request(url);
+    }
+
+    // Get yearly summary
+    async getYearlySummary() {
+        return this.request('/sessions/yearly-summary');
     }
 }
 

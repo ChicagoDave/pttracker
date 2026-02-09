@@ -1,7 +1,7 @@
 // Main application logic
 
 // Version information
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '2.0.0';
 const BUILD_DATE = new Date().toISOString().split('T')[0];
 
 class PokerTracker {
@@ -14,11 +14,12 @@ class PokerTracker {
         this.liveSessionTimer = null;
         this.handNotes = [];
         this.yearProgressChart = null;
-        this.importedAccounts = [];
         this.currentFilter = 'all';
         this.chartFilter = 'all';
-        this.chartPeriod = '1m'; // Default to 1 month
-        this.totals = { all: 0, live: 0, online: 0 };
+        this.chartPeriod = 'all';
+        this.totals = { all: 0, cash: 0, tournament: 0, online: 0 };
+        this.selectedYear = undefined; // undefined = all time
+        this.availableYears = [];
         this.init();
     }
 
@@ -36,8 +37,8 @@ class PokerTracker {
         
         this.setupEventListeners();
         await this.loadConfig();
+        await this.loadAvailableYears();
         await this.loadData();
-        await this.loadImportedAccounts();
         await this.loadTotals();
         await this.initProgressChart();
     }
@@ -66,6 +67,16 @@ class PokerTracker {
         // Add completed session button
         document.getElementById('addCompletedBtn').addEventListener('click', () => {
             this.openCompletedSessionModal();
+        });
+
+        // Online transaction button
+        document.getElementById('onlineTransactionBtn').addEventListener('click', () => {
+            this.openOnlineTransactionModal();
+        });
+
+        // Save online transaction button
+        document.getElementById('saveOnlineTransactionBtn').addEventListener('click', () => {
+            this.saveOnlineTransaction();
         });
 
         // Start session button
@@ -126,9 +137,10 @@ class PokerTracker {
         document.querySelectorAll('#mainTabs button[data-bs-toggle="tab"]').forEach(tab => {
             tab.addEventListener('shown.bs.tab', async () => {
                 if (tab.id === 'history-tab') {
-                    // Reload data with imports when switching to Profit & Loss tab
                     await this.loadData();
                     this.updateSessionsTable();
+                } else if (tab.id === 'monthly-tab') {
+                    await this.loadMonthlyTotals();
                 }
             });
         });
@@ -434,12 +446,6 @@ class PokerTracker {
     }
 
     openEditSessionModal(sessionId) {
-        // Don't allow editing imported transactions
-        if (typeof sessionId === 'string' && sessionId.startsWith('import_')) {
-            showError('Cannot edit imported transactions');
-            return;
-        }
-        
         const session = this.sessions.find(s => s.id === sessionId);
         if (!session) return;
 
@@ -663,12 +669,6 @@ class PokerTracker {
     }
 
     async deleteSession(sessionId) {
-        // Don't allow deleting imported transactions
-        if (typeof sessionId === 'string' && sessionId.startsWith('import_')) {
-            showError('Cannot delete imported transactions');
-            return;
-        }
-        
         if (!confirm('Are you sure you want to delete this session?')) {
             return;
         }
@@ -688,13 +688,10 @@ class PokerTracker {
     async loadData() {
         try {
             showLoading(true);
-            
-            // Include imported transactions if on history tab
-            const includeImports = document.querySelector('#history-tab')?.classList.contains('active');
-            
+
             const [sessions, stats] = await Promise.all([
-                window.pokerAPI.getSessions(includeImports),
-                window.pokerAPI.getStats()
+                window.pokerAPI.getSessions('all', this.selectedYear),
+                window.pokerAPI.getStats('all', this.selectedYear)
             ]);
 
             this.sessions = sessions;
@@ -712,183 +709,6 @@ class PokerTracker {
         } finally {
             showLoading(false);
         }
-    }
-
-    async loadImportedAccounts() {
-        try {
-            const response = await fetch('/api/sessions/imported-accounts');
-            if (response.ok) {
-                this.importedAccounts = await response.json();
-                // No longer creating tabs - transactions are shown in Sessions/Online
-            }
-        } catch (error) {
-            console.error('Failed to load imported accounts:', error);
-        }
-    }
-
-    updateImportedAccountsTabs() {
-        const tabsList = document.getElementById('mainTabs');
-        
-        // Remove existing imported account tabs
-        const existingImportTabs = tabsList.querySelectorAll('.imported-account-tab');
-        existingImportTabs.forEach(tab => tab.remove());
-        
-        // Add tabs for imported accounts
-        this.importedAccounts.forEach(account => {
-            const li = document.createElement('li');
-            li.className = 'nav-item imported-account-tab';
-            li.setAttribute('role', 'presentation');
-            
-            const button = document.createElement('button');
-            button.className = 'nav-link';
-            button.id = `account-${account.id}-tab`;
-            button.setAttribute('data-bs-toggle', 'tab');
-            button.setAttribute('data-bs-target', `#account-${account.id}-content`);
-            button.setAttribute('type', 'button');
-            button.setAttribute('role', 'tab');
-            button.innerHTML = `
-                ${account.name}
-                <small class="d-block" style="font-size: 0.75rem; opacity: 0.7;">
-                    ${(account.real_money_balance || 0).toFixed(2)}
-                </small>
-            `;
-            
-            // Add click handler
-            button.addEventListener('click', () => {
-                this.loadAccountTransactions(account.id);
-            });
-            
-            li.appendChild(button);
-            tabsList.appendChild(li);
-        });
-        
-        // Create content panes for imported accounts
-        this.createImportedAccountPanes();
-    }
-
-    createImportedAccountPanes() {
-        const tabContent = document.getElementById('mainTabContent');
-        
-        // Remove existing imported account panes
-        const existingPanes = tabContent.querySelectorAll('.imported-account-pane');
-        existingPanes.forEach(pane => pane.remove());
-        
-        // Create panes for each imported account
-        this.importedAccounts.forEach(account => {
-            const div = document.createElement('div');
-            div.className = 'tab-pane fade imported-account-pane';
-            div.id = `account-${account.id}-content`;
-            div.setAttribute('role', 'tabpanel');
-            div.innerHTML = `
-                <div class="card mb-4">
-                    <div class="card-header">
-                        <h5 class="mb-0">${account.name} - ${account.platform}</h5>
-                    </div>
-                    <div class="card-body">
-                        <div class="row text-center mb-4">
-                            <div class="col-md-3">
-                                <h6 class="text-muted">Total Transactions</h6>
-                                <h4>${account.transaction_count}</h4>
-                            </div>
-                            <div class="col-md-3">
-                                <h6 class="text-muted">Real Money Balance</h6>
-                                <h4 class="${account.real_money_balance >= 0 ? 'text-success' : 'text-danger'}">
-                                    ${(account.real_money_balance || 0).toFixed(2)}
-                                </h4>
-                            </div>
-                            <div class="col-md-3">
-                                <h6 class="text-muted">Account Balance</h6>
-                                <h4>${(account.current_balance || 0).toFixed(2)}</h4>
-                            </div>
-                            <div class="col-md-3">
-                                <h6 class="text-muted">Date Range</h6>
-                                <h4 style="font-size: 1rem;">
-                                    ${account.first_transaction ? 
-                                        `${new Date(account.first_transaction).toLocaleDateString()} - 
-                                         ${new Date(account.last_transaction).toLocaleDateString()}` : 
-                                        'No transactions'}
-                                </h4>
-                            </div>
-                        </div>
-                        <div id="account-${account.id}-transactions">
-                            <div class="text-center">
-                                <div class="spinner-border" role="status">
-                                    <span class="visually-hidden">Loading...</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-            
-            tabContent.appendChild(div);
-        });
-    }
-
-    async loadAccountTransactions(accountId) {
-        try {
-            const response = await fetch(`/api/sessions/imported/${accountId}`);
-            if (response.ok) {
-                const transactions = await response.json();
-                this.displayAccountTransactions(accountId, transactions);
-            }
-        } catch (error) {
-            console.error('Failed to load account transactions:', error);
-        }
-    }
-
-    displayAccountTransactions(accountId, transactions) {
-        const container = document.getElementById(`account-${accountId}-transactions`);
-        
-        if (transactions.length === 0) {
-            container.innerHTML = '<p class="text-center">No transactions found.</p>';
-            return;
-        }
-        
-        container.innerHTML = `
-            <div class="table-responsive">
-                <table class="table table-hover">
-                    <thead>
-                        <tr>
-                            <th>Date</th>
-                            <th>Type</th>
-                            <th>Amount</th>
-                            <th>Balance</th>
-                            <th>Real Money Balance</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${transactions.map(t => `
-                            <tr class="${t.is_external ? 'table-info' : ''}">
-                                <td>${new Date(t.transaction_date).toLocaleString()}</td>
-                                <td>
-                                    <span class="badge ${this.getTransactionTypeBadgeClass(t.type)}">
-                                        ${t.type}
-                                    </span>
-                                </td>
-                                <td class="${t.amount >= 0 ? 'text-success' : 'text-danger'}">
-                                    ${t.amount >= 0 ? '+' : ''}${Math.abs(t.amount).toFixed(2)}
-                                </td>
-                                <td>${t.account_balance.toFixed(2)}</td>
-                                <td>
-                                    <strong class="${t.real_money_balance >= 0 ? 'text-success' : 'text-danger'}">
-                                        ${t.real_money_balance.toFixed(2)}
-                                    </strong>
-                                </td>
-                            </tr>
-                        `).join('')}
-                    </tbody>
-                </table>
-            </div>
-        `;
-    }
-
-    getTransactionTypeBadgeClass(type) {
-        if (type === 'Purchase - Credit Card') return 'bg-success';
-        if (type === 'Redemption') return 'bg-danger';
-        if (type.includes('Tournament')) return 'bg-primary';
-        if (type.includes('Bonus')) return 'bg-info';
-        return 'bg-secondary';
     }
 
     updateUI() {
@@ -914,19 +734,19 @@ class PokerTracker {
 
     async loadTotals() {
         try {
-            // Get totals from the API
-            const totals = await window.pokerAPI.getTotals();
+            const totals = await window.pokerAPI.getTotals(this.selectedYear);
             this.totals = totals;
-            
-            // Update the totals display
-            document.getElementById('totalProfitAll').textContent = formatCurrency(totals.all);
-            document.getElementById('totalProfitAll').className = totals.all >= 0 ? 'mb-0 text-success' : 'mb-0 text-danger';
-            
-            document.getElementById('totalProfitLive').textContent = formatCurrency(totals.live);
-            document.getElementById('totalProfitLive').className = totals.live >= 0 ? 'mb-0 text-success' : 'mb-0 text-danger';
-            
-            document.getElementById('totalProfitOnline').textContent = formatCurrency(totals.online);
-            document.getElementById('totalProfitOnline').className = totals.online >= 0 ? 'mb-0 text-success' : 'mb-0 text-danger';
+
+            const updateTotal = (id, value) => {
+                const el = document.getElementById(id);
+                el.textContent = formatCurrency(value);
+                el.className = value >= 0 ? 'mb-0 text-success' : 'mb-0 text-danger';
+            };
+
+            updateTotal('totalProfitAll', totals.all);
+            updateTotal('totalProfitCash', totals.cash);
+            updateTotal('totalProfitTournament', totals.tournament);
+            updateTotal('totalProfitOnline', totals.online);
         } catch (error) {
             console.error('Failed to load totals:', error);
         }
@@ -952,26 +772,16 @@ class PokerTracker {
         // Filter sessions based on current filter
         let displaySessions = this.sessions.filter(s => !s.isActive);
         
-        switch (this.currentFilter) {
-            case 'live':
-                // Only show live poker sessions (not imported)
-                displaySessions = displaySessions.filter(s => !s.isImported);
-                break;
-            case 'online':
-                // Only show online transactions (imported)
-                displaySessions = displaySessions.filter(s => s.isImported);
-                break;
-            // 'all' shows everything
+        if (this.currentFilter !== 'all') {
+            displaySessions = displaySessions.filter(s => s.gameType === this.currentFilter);
         }
 
         if (displaySessions.length === 0) {
             tbody.innerHTML = `
                 <tr>
                     <td colspan="9" class="text-center py-5">
-                        <h5>No ${this.currentFilter === 'live' ? 'live sessions' : this.currentFilter === 'online' ? 'online transactions' : 'sessions'} found</h5>
-                        <p>${this.currentFilter === 'live' ? 'Start a live poker session to begin tracking!' : 
-                            this.currentFilter === 'online' ? 'Import your online poker transactions to see them here.' : 
-                            'Start your first poker session or import online transactions.'}</p>
+                        <h5>No ${this.currentFilter === 'all' ? 'sessions' : this.currentFilter + ' sessions'} found</h5>
+                        <p>Start tracking your poker sessions to see data here.</p>
                     </td>
                 </tr>
             `;
@@ -999,48 +809,17 @@ class PokerTracker {
         }).reverse(); // Reverse back to newest first for display
 
         // Update summary stats based on filter
-        let totalProfit, totalSessions, avgSession, totalHours;
-        
-        if (this.currentFilter === 'all') {
-            // Show combined stats
-            totalProfit = sessionsWithRunningTotal.reduce((sum, s) => sum + (s.profit || 0), 0);
-            totalSessions = sessionsWithRunningTotal.filter(s => !s.isImported).length;
-            avgSession = totalSessions > 0 ? 
-                sessionsWithRunningTotal.filter(s => !s.isImported).reduce((sum, s) => sum + (s.profit || 0), 0) / totalSessions : 0;
-            totalHours = sessionsWithRunningTotal.filter(s => !s.isImported).reduce((sum, s) => sum + ((s.duration || 0) / 60), 0);
-        } else if (this.currentFilter === 'live') {
-            // Only live session stats
-            const liveSessions = sessionsWithRunningTotal.filter(s => !s.isImported);
-            totalProfit = liveSessions.reduce((sum, s) => sum + (s.profit || 0), 0);
-            totalSessions = liveSessions.length;
-            avgSession = totalSessions > 0 ? totalProfit / totalSessions : 0;
-            totalHours = liveSessions.reduce((sum, s) => sum + ((s.duration || 0) / 60), 0);
-        } else {
-            // Only online stats
-            const onlineSessions = sessionsWithRunningTotal.filter(s => s.isImported);
-            totalProfit = onlineSessions.reduce((sum, s) => sum + (s.profit || 0), 0);
-            totalSessions = onlineSessions.length;
-            avgSession = totalSessions > 0 ? totalProfit / totalSessions : 0;
-            totalHours = 0; // No duration for online transactions
-        }
-
-        // Update labels based on filter
-        if (this.currentFilter === 'online') {
-            document.getElementById('sessionsCountLabel').textContent = 'Total Transactions';
-            document.getElementById('avgSessionLabel').textContent = 'Average Transaction';
-            document.getElementById('totalHoursLabel').textContent = 'N/A';
-        } else {
-            document.getElementById('sessionsCountLabel').textContent = 'Total Sessions';
-            document.getElementById('avgSessionLabel').textContent = 'Average Session';
-            document.getElementById('totalHoursLabel').textContent = 'Total Hours';
-        }
+        const totalProfit = sessionsWithRunningTotal.reduce((sum, s) => sum + (s.profit || 0), 0);
+        const totalSessions = sessionsWithRunningTotal.length;
+        const avgSession = totalSessions > 0 ? totalProfit / totalSessions : 0;
+        const totalHours = sessionsWithRunningTotal.reduce((sum, s) => sum + ((s.duration || 0) / 60), 0);
 
         document.getElementById('summaryTotalProfit').textContent = formatCurrency(totalProfit);
         document.getElementById('summaryTotalProfit').className = totalProfit >= 0 ? 'text-success mb-0' : 'text-danger mb-0';
         document.getElementById('summaryTotalSessions').textContent = totalSessions;
         document.getElementById('summaryAvgSession').textContent = formatCurrency(avgSession);
         document.getElementById('summaryAvgSession').className = avgSession >= 0 ? 'text-success mb-0' : 'text-danger mb-0';
-        document.getElementById('summaryTotalHours').textContent = this.currentFilter === 'online' ? '-' : `${Math.round(totalHours)}h`;
+        document.getElementById('summaryTotalHours').textContent = `${Math.round(totalHours)}h`;
 
         // Create table rows
         tbody.innerHTML = sessionsWithRunningTotal.map(session => this.createSessionTableRow(session)).join('');
@@ -1051,42 +830,29 @@ class PokerTracker {
         const profitClass = profit >= 0 ? 'text-success' : 'text-danger';
         const runningTotalClass = session.runningTotal >= 0 ? 'text-success fw-bold' : 'text-danger fw-bold';
 
-        // Handle imported transactions differently
-        if (session.isImported) {
-            return `
-                <tr class="table-${session.gameType === 'deposit' ? 'warning' : 'info'}">
-                    <td>${formatDate(session.date)}</td>
-                    <td>${session.location || '-'}</td>
-                    <td>
-                        <span class="badge ${session.gameType === 'deposit' ? 'bg-warning text-dark' : 'bg-info'}">
-                            ${session.importType}
-                        </span>
-                    </td>
-                    <td>-</td>
-                    <td>${formatCurrency(session.cashOut)}</td>
-                    <td class="${profitClass}">${formatCurrency(profit)}</td>
-                    <td class="${runningTotalClass}">${formatCurrency(session.runningTotal)}</td>
-                    <td>-</td>
-                    <td>
-                        <small class="text-muted">Imported</small>
-                    </td>
-                </tr>
-            `;
+        let typeBadge;
+        if (session.gameType === 'online') {
+            const subLabel = session.subType === 'withdrawal' ? 'Withdrawal' : 'Deposit';
+            typeBadge = `<span class="badge bg-info">${subLabel}</span>`;
+        } else {
+            typeBadge = `<span class="badge ${session.gameType === 'cash' ? 'bg-success' : 'bg-primary'}">
+                ${session.gameType === 'cash' ? 'Cash' : 'Tourn'}
+            </span>`;
         }
+
+        const isOnline = session.gameType === 'online';
 
         return `
             <tr>
                 <td>${formatDate(session.date)}</td>
                 <td>${session.location || '-'}</td>
                 <td>
-                    <span class="badge ${session.gameType === 'cash' ? 'bg-success' : 'bg-primary'}">
-                        ${session.gameType === 'cash' ? 'Cash' : 'Tourn'}
-                    </span>
-                    ${session.game || '-'}
-                    ${session.blinds ? ` • ${session.blinds}` : ''}
+                    ${typeBadge}
+                    ${!isOnline && session.game ? ` ${session.game}` : ''}
+                    ${!isOnline && session.blinds ? ` • ${session.blinds}` : ''}
                 </td>
-                <td>${formatCurrency(session.buyIn)}</td>
-                <td>${formatCurrency(session.cashOut || 0)}</td>
+                <td>${isOnline ? '-' : formatCurrency(session.buyIn)}</td>
+                <td>${isOnline ? formatCurrency(session.cashOut || 0) : formatCurrency(session.cashOut || 0)}</td>
                 <td class="${profitClass}">${formatCurrency(profit)}</td>
                 <td class="${runningTotalClass}">${formatCurrency(session.runningTotal)}</td>
                 <td>${session.duration ? formatDuration(session.duration) : '-'}</td>
@@ -1147,6 +913,202 @@ class PokerTracker {
                 </div>
             </div>
         `;
+    }
+
+    // Online transaction methods
+    openOnlineTransactionModal() {
+        document.getElementById('onlineTransactionForm').reset();
+        document.getElementById('onlineDate').value = new Date().toISOString().split('T')[0];
+
+        const modal = new bootstrap.Modal(document.getElementById('onlineTransactionModal'));
+        modal.show();
+    }
+
+    async saveOnlineTransaction() {
+        const type = document.querySelector('input[name="onlineType"]:checked').value;
+        const amount = parseFloat(document.getElementById('onlineAmount').value);
+        const date = document.getElementById('onlineDate').value;
+        const notes = document.getElementById('onlineNotes').value.trim();
+
+        if (!amount || amount <= 0) {
+            showError('Please enter a valid amount');
+            return;
+        }
+
+        if (!date) {
+            showError('Please select a date');
+            return;
+        }
+
+        try {
+            showLoading(true);
+
+            await window.pokerAPI.createOnlineTransaction({
+                type,
+                amount,
+                date,
+                notes: notes || undefined
+            });
+
+            const modal = bootstrap.Modal.getInstance(document.getElementById('onlineTransactionModal'));
+            modal.hide();
+
+            showSuccess(`Online ${type} recorded successfully!`);
+            await this.loadData();
+        } catch (error) {
+            showError('Failed to save online transaction: ' + error.message);
+        } finally {
+            showLoading(false);
+        }
+    }
+
+    // Year selector methods
+    async loadAvailableYears() {
+        try {
+            this.availableYears = await window.pokerAPI.getAvailableYears();
+            this.renderYearSelector();
+        } catch (error) {
+            console.error('Failed to load available years:', error);
+            this.availableYears = [new Date().getFullYear()];
+            this.renderYearSelector();
+        }
+    }
+
+    renderYearSelector() {
+        const container = document.getElementById('yearSelectorGroup');
+        if (!container) return;
+
+        let html = `
+            <input type="radio" class="btn-check" name="yearSelector" id="yearAll" value="" ${!this.selectedYear ? 'checked' : ''}>
+            <label class="btn btn-outline-secondary" for="yearAll">All Time</label>
+        `;
+
+        this.availableYears.forEach(year => {
+            const yearStr = year.toString();
+            html += `
+                <input type="radio" class="btn-check" name="yearSelector" id="year${year}" value="${yearStr}" ${this.selectedYear === yearStr ? 'checked' : ''}>
+                <label class="btn btn-outline-secondary" for="year${year}">${year}</label>
+            `;
+        });
+
+        container.innerHTML = html;
+
+        // Bind listeners
+        container.querySelectorAll('input[name="yearSelector"]').forEach(radio => {
+            radio.addEventListener('change', (e) => {
+                this.onYearChanged(e.target.value || undefined);
+            });
+        });
+    }
+
+    async onYearChanged(year) {
+        this.selectedYear = year;
+        await Promise.all([
+            this.loadData(),
+            this.loadTotals()
+        ]);
+
+        // If monthly tab is active, reload it too
+        const monthlyTab = document.querySelector('#monthly-tab');
+        if (monthlyTab && monthlyTab.classList.contains('active')) {
+            await this.loadMonthlyTotals();
+        }
+    }
+
+    // Monthly totals methods
+    async loadMonthlyTotals() {
+        try {
+            showLoading(true);
+
+            const [monthlyData, yearlySummary] = await Promise.all([
+                window.pokerAPI.getMonthlyTotals(this.selectedYear),
+                window.pokerAPI.getYearlySummary()
+            ]);
+
+            this.renderMonthlyTotals(monthlyData);
+
+            // Show yearly summary only when viewing all time
+            const yearlyContainer = document.getElementById('yearlySummaryContainer');
+            if (!this.selectedYear) {
+                yearlyContainer.style.display = 'block';
+                this.renderYearlySummary(yearlySummary);
+            } else {
+                yearlyContainer.style.display = 'none';
+            }
+        } catch (error) {
+            console.error('Failed to load monthly totals:', error);
+            showError('Failed to load monthly totals');
+        } finally {
+            showLoading(false);
+        }
+    }
+
+    renderMonthlyTotals(data) {
+        const tbody = document.getElementById('monthlyTotalsBody');
+
+        if (!data || data.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="9" class="text-center py-4 text-muted">No data available</td>
+                </tr>
+            `;
+            return;
+        }
+
+        const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+        tbody.innerHTML = data.map(row => {
+            const [year, month] = row.month.split('-');
+            const monthLabel = `${monthNames[parseInt(month) - 1]} ${year}`;
+
+            return `
+                <tr>
+                    <td>${monthLabel}</td>
+                    <td class="text-end border-start ${this.profitClass(row.cash)}">${formatCurrency(row.cash || 0)}</td>
+                    <td class="text-end text-muted">${row.cashSessions || 0}</td>
+                    <td class="text-end border-start ${this.profitClass(row.tournament)}">${formatCurrency(row.tournament || 0)}</td>
+                    <td class="text-end text-muted">${row.tournamentSessions || 0}</td>
+                    <td class="text-end border-start ${this.profitClass(row.online)}">${formatCurrency(row.online || 0)}</td>
+                    <td class="text-end text-muted">${row.onlineSessions || 0}</td>
+                    <td class="text-end border-start fw-bold ${this.profitClass(row.total)}">${formatCurrency(row.total || 0)}</td>
+                    <td class="text-end fw-bold">${row.totalSessions || 0}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    renderYearlySummary(data) {
+        const tbody = document.getElementById('yearlySummaryBody');
+
+        if (!data || data.length === 0) {
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="9" class="text-center py-4 text-muted">No data available</td>
+                </tr>
+            `;
+            return;
+        }
+
+        tbody.innerHTML = data.map(row => {
+            return `
+                <tr>
+                    <td class="fw-bold">${row.year}</td>
+                    <td class="text-end border-start ${this.profitClass(row.cash)}">${formatCurrency(row.cash || 0)}</td>
+                    <td class="text-end text-muted">${row.cashSessions || 0}</td>
+                    <td class="text-end border-start ${this.profitClass(row.tournament)}">${formatCurrency(row.tournament || 0)}</td>
+                    <td class="text-end text-muted">${row.tournamentSessions || 0}</td>
+                    <td class="text-end border-start ${this.profitClass(row.online)}">${formatCurrency(row.online || 0)}</td>
+                    <td class="text-end text-muted">${row.onlineSessions || 0}</td>
+                    <td class="text-end border-start fw-bold ${this.profitClass(row.total)}">${formatCurrency(row.total || 0)}</td>
+                    <td class="text-end fw-bold">${row.totalSessions || 0}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    profitClass(value) {
+        if (!value || value === 0) return 'text-muted';
+        return value > 0 ? 'text-success' : 'text-danger';
     }
 
     validateBuyIn() {
@@ -1493,65 +1455,76 @@ class PokerTracker {
 
     async updateProgressChart() {
         try {
-            // Get progress data based on period and filter
-            const progressData = await window.pokerAPI.getProgressData(this.chartPeriod, this.chartFilter);
-            
-            // Prepare data for Chart.js
-            const labels = [];
-            const periodProfits = [];
-            const cumulativeProfits = [];
-            
-            progressData.forEach(item => {
-                // Format date for weekly data
-                const date = new Date(item.week);
-                const label = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                labels.push(label);
-                periodProfits.push(item.weeklyProfit);
-                cumulativeProfits.push(item.cumulativeProfit);
-            });
-            
-            // If no data, show empty chart with message
-            if (progressData.length === 0) {
-                labels.push('No data');
-                periodProfits.push(0);
-                cumulativeProfits.push(0);
+            // Filter sessions from already-loaded data
+            let chartSessions = this.sessions.filter(s => !s.isActive && s.profit !== null && s.profit !== undefined);
+
+            // Filter by category
+            if (this.chartFilter !== 'all') {
+                chartSessions = chartSessions.filter(s => s.gameType === this.chartFilter);
             }
-            
+
+            // Filter by period
+            if (this.chartPeriod !== 'all') {
+                const now = new Date();
+                let cutoff = new Date();
+                switch (this.chartPeriod) {
+                    case '1m': cutoff.setMonth(now.getMonth() - 1); break;
+                    case '3m': cutoff.setMonth(now.getMonth() - 3); break;
+                    case '6m': cutoff.setMonth(now.getMonth() - 6); break;
+                    case '12m': cutoff.setFullYear(now.getFullYear() - 1); break;
+                }
+                chartSessions = chartSessions.filter(s => new Date(s.date) >= cutoff);
+            }
+
+            // Sort oldest first
+            chartSessions.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+            // Build data points
+            const labels = [];
+            const cumulativeProfits = [];
+            const pointColors = [];
+            const sessionProfits = [];
+            let cumulative = 0;
+
+            chartSessions.forEach(session => {
+                const date = new Date(session.date);
+                labels.push(date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+                const profit = session.profit || 0;
+                cumulative += profit;
+                cumulativeProfits.push(cumulative);
+                sessionProfits.push(profit);
+                pointColors.push(profit >= 0 ? 'rgb(34, 197, 94)' : 'rgb(239, 68, 68)');
+            });
+
+            if (chartSessions.length === 0) {
+                labels.push('No data');
+                cumulativeProfits.push(0);
+                pointColors.push('rgb(150, 150, 150)');
+                sessionProfits.push(0);
+            }
+
             const ctx = document.getElementById('yearProgressChart').getContext('2d');
-            
-            // Destroy existing chart if it exists
+
             if (this.yearProgressChart) {
                 this.yearProgressChart.destroy();
             }
-            
-            // Create new chart
+
             this.yearProgressChart = new Chart(ctx, {
                 type: 'line',
                 data: {
                     labels: labels,
                     datasets: [
                         {
-                            label: 'Cumulative Profit',
+                            label: 'Cumulative P&L',
                             data: cumulativeProfits,
                             borderColor: 'rgb(75, 192, 192)',
                             backgroundColor: 'rgba(75, 192, 192, 0.1)',
                             fill: true,
-                            tension: 0.1,
-                            pointRadius: progressData.length > 50 ? 0 : 3,
-                            pointHoverRadius: 5
-                        },
-                        {
-                            label: 'Weekly Profit',
-                            data: periodProfits,
-                            type: 'bar',
-                            backgroundColor: periodProfits.map(profit => 
-                                profit >= 0 ? 'rgba(34, 197, 94, 0.5)' : 'rgba(239, 68, 68, 0.5)'
-                            ),
-                            borderColor: periodProfits.map(profit => 
-                                profit >= 0 ? 'rgb(34, 197, 94)' : 'rgb(239, 68, 68)'
-                            ),
-                            borderWidth: 1,
-                            yAxisID: 'y1'
+                            tension: 0.2,
+                            pointRadius: chartSessions.length > 80 ? 2 : 4,
+                            pointHoverRadius: 6,
+                            pointBackgroundColor: pointColors,
+                            pointBorderColor: pointColors
                         }
                     ]
                 },
@@ -1563,24 +1536,19 @@ class PokerTracker {
                         intersect: false,
                     },
                     plugins: {
-                        title: {
-                            display: false
-                        },
                         legend: {
-                            display: true,
-                            position: 'top'
+                            display: false
                         },
                         tooltip: {
                             callbacks: {
                                 label: function(context) {
-                                    let label = context.dataset.label || '';
-                                    if (label) {
-                                        label += ': ';
-                                    }
-                                    if (context.parsed.y !== null) {
-                                        label += formatCurrency(context.parsed.y);
-                                    }
-                                    return label;
+                                    const idx = context.dataIndex;
+                                    const session = sessionProfits[idx];
+                                    const cumul = cumulativeProfits[idx];
+                                    return [
+                                        `Session: ${formatCurrency(session)}`,
+                                        `Total: ${formatCurrency(cumul)}`
+                                    ];
                                 }
                             }
                         }
@@ -1588,9 +1556,7 @@ class PokerTracker {
                     scales: {
                         x: {
                             display: true,
-                            grid: {
-                                display: false
-                            },
+                            grid: { display: false },
                             ticks: {
                                 maxRotation: 45,
                                 minRotation: 0,
@@ -1604,24 +1570,7 @@ class PokerTracker {
                             position: 'left',
                             title: {
                                 display: true,
-                                text: 'Cumulative Profit ($)'
-                            },
-                            ticks: {
-                                callback: function(value) {
-                                    return formatCurrency(value);
-                                }
-                            }
-                        },
-                        y1: {
-                            type: 'linear',
-                            display: true,
-                            position: 'right',
-                            title: {
-                                display: true,
-                                text: 'Weekly Profit ($)'
-                            },
-                            grid: {
-                                drawOnChartArea: false
+                                text: 'Cumulative P&L ($)'
                             },
                             ticks: {
                                 callback: function(value) {
@@ -1633,8 +1582,7 @@ class PokerTracker {
                 }
             });
         } catch (error) {
-            console.error('Failed to update year progress chart:', error);
-            showError('Failed to load year progress data');
+            console.error('Failed to update progress chart:', error);
         }
     }
 }

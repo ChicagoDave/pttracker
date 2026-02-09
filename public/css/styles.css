@@ -168,30 +168,51 @@ body {
   border-radius: 4px;
 }
 
+/* Online transaction badge */
+.badge.bg-info {
+  background-color: #17a2b8 !important;
+}
+
 /* Mobile Optimizations */
 @media (max-width: 768px) {
   .container {
     padding: 0 15px;
   }
-  
+
   .stat-card .card-body {
     padding: 12px;
   }
-  
+
   .session-item .card-body {
     padding: 12px;
   }
-  
+
   .btn-lg {
     padding: 10px 20px;
     font-size: 1rem;
   }
-  
+
   .modal-dialog {
     margin: 10px;
   }
-  
+
   .profit-display {
+    font-size: 1rem;
+  }
+
+  /* 2x2 grid for totals on mobile */
+  .totals-row {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .totals-row > div {
+    flex: 0 0 50%;
+    max-width: 50%;
+    margin-bottom: 4px;
+  }
+
+  .totals-bar h5 {
     font-size: 1rem;
   }
 }
@@ -385,6 +406,18 @@ body {
   font-size: 0.75rem;
   padding: 0.25rem 0.75rem;
   font-weight: 500;
+}
+
+/* Monthly totals table */
+.monthly-table th,
+.monthly-table td {
+  font-size: 0.85rem;
+  padding: 0.5rem 0.4rem;
+  white-space: nowrap;
+}
+
+.monthly-table .border-start {
+  border-left: 1px solid #dee2e6 !important;
 }
 
 .btn-check:checked + .btn-outline-secondary {

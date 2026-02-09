@@ -6,7 +6,7 @@ import dotenv from 'dotenv';
 import { initDatabase } from './database/db';
 import sessionRoutes from './routes/sessions';
 import authRoutes from './routes/auth';
-import importRoutes from './routes/import';
+
 import { AuthService, requireAuth, requireAuthPage } from './middleware/auth';
 
 dotenv.config();
@@ -35,7 +35,6 @@ app.use(express.static(path.join(__dirname, '../public')));
 // Routes
 app.use('/api/auth', authRoutes);
 app.use('/api/sessions', requireAuth, sessionRoutes);
-app.use('/api/import', requireAuth, importRoutes);
 
 // Login page (public)
 app.get('/login', (req, res) => {
@@ -45,11 +44,6 @@ app.get('/login', (req, res) => {
 // Main app (protected)
 app.get('/', requireAuthPage, (req, res) => {
   res.sendFile(path.join(__dirname, '../public/index.html'));
-});
-
-// Import page (protected)
-app.get('/import', requireAuthPage, (req, res) => {
-  res.sendFile(path.join(__dirname, '../public/import.html'));
 });
 
 // Initialize database and start server

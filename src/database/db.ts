@@ -16,150 +16,276 @@ export function initDatabase(): Promise<void> {
         reject(err);
         return;
       }
-      
-      // Create sessions table with initial schema
+
+      // Create sessions table with updated schema (includes 'online' game type)
       const createTable = `
         CREATE TABLE IF NOT EXISTS sessions (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           date TEXT NOT NULL,
-          game_type TEXT NOT NULL CHECK(game_type IN ('cash', 'tournament')),
+          game_type TEXT NOT NULL CHECK(game_type IN ('cash', 'tournament', 'online')),
+          sub_type TEXT,
           buy_in REAL NOT NULL,
           cash_out REAL,
           profit REAL,
           duration INTEGER,
           location TEXT,
+          game TEXT,
+          blinds TEXT,
           notes TEXT,
           is_active BOOLEAN DEFAULT 1,
+          end_date TEXT,
           created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
           updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
         )
       `;
-      
-      // Create accounts table for CSV imports
-      const createAccountsTable = `
-        CREATE TABLE IF NOT EXISTS accounts (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL UNIQUE,
-          platform TEXT DEFAULT 'Manual',
-          created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-      `;
-      
-      // Create transactions table for CSV imports
-      const createTransactionsTable = `
-        CREATE TABLE IF NOT EXISTS transactions (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          account_id INTEGER NOT NULL,
-          transaction_date DATETIME NOT NULL,
-          type TEXT NOT NULL,
-          amount DECIMAL(10,2) NOT NULL,
-          account_balance DECIMAL(10,2),
-          real_money_balance DECIMAL(10,2),
-          description TEXT,
-          is_external INTEGER DEFAULT 0,
-          imported_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-          FOREIGN KEY (account_id) REFERENCES accounts(id)
-        )
-      `;
-      
+
       db.run(createTable, (err) => {
         if (err) {
           reject(err);
           return;
         }
-        
-        // Create accounts table
-        db.run(createAccountsTable, (err) => {
-          if (err && !err.message.includes('already exists')) {
-            console.error('Error creating accounts table:', err);
-          }
-        });
-        
-        // Create transactions table
-        db.run(createTransactionsTable, (err) => {
-          if (err && !err.message.includes('already exists')) {
-            console.error('Error creating transactions table:', err);
-          }
-        });
-        
-        // Check if end_date column exists and add it if not
-        db.all("PRAGMA table_info(sessions)", [], (err, columns) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          
-          const columnNames = columns.map((col: any) => col.name);
-          const hasEndDate = columnNames.includes('end_date');
-          const hasGame = columnNames.includes('game');
-          const hasBlinds = columnNames.includes('blinds');
-          
-          const alterQueries = [];
-          
-          if (!hasEndDate) {
-            alterQueries.push("ALTER TABLE sessions ADD COLUMN end_date TEXT");
-          }
-          if (!hasGame) {
-            alterQueries.push("ALTER TABLE sessions ADD COLUMN game TEXT");
-          }
-          if (!hasBlinds) {
-            alterQueries.push("ALTER TABLE sessions ADD COLUMN blinds TEXT");
-          }
-          
-          // Create hand_notes table
-          const createHandNotesTable = `
-            CREATE TABLE IF NOT EXISTS hand_notes (
-              id INTEGER PRIMARY KEY AUTOINCREMENT,
-              session_id INTEGER NOT NULL,
-              hand_cards TEXT,
-              position TEXT,
-              result TEXT,
-              note_text TEXT NOT NULL,
-              timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-              FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
-            )
-          `;
-          
-          alterQueries.push(createHandNotesTable);
-          
-          if (alterQueries.length === 0) {
-            resolve();
-            return;
-          }
-          
-          console.log(`Adding ${alterQueries.length} missing columns to sessions table...`);
-          
-          let completed = 0;
-          const total = alterQueries.length;
-          
-          alterQueries.forEach((query, index) => {
-            db.run(query, (err) => {
-              if (err) {
-                console.warn(`Could not execute: ${query}`, err);
-              } else {
-                console.log(`Successfully executed: ${query}`);
-              }
-              
-              completed++;
-              if (completed === total) {
-                resolve();
-              }
+
+        // Migrate: if old CHECK constraint exists, recreate table with updated one
+        migrateCheckConstraint()
+          .then(() => migrateColumns())
+          .then(() => migrateOnlineTransactions())
+          .then(resolve)
+          .catch(reject);
+      });
+    });
+  });
+}
+
+// Recreate sessions table if it has the old CHECK constraint (cash/tournament only)
+function migrateCheckConstraint(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    db.get("SELECT sql FROM sqlite_master WHERE type='table' AND name='sessions'", [], (err, row: any) => {
+      if (err) { reject(err); return; }
+      if (!row) { resolve(); return; }
+
+      // If the constraint already includes 'online', no migration needed
+      if (row.sql.includes("'online'")) {
+        resolve();
+        return;
+      }
+
+      console.log('Migrating sessions table to support online game type...');
+
+      // SQLite can't ALTER CHECK constraints, so we recreate the table
+      const queries = [
+        `ALTER TABLE sessions RENAME TO sessions_old`,
+        `CREATE TABLE sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          date TEXT NOT NULL,
+          game_type TEXT NOT NULL CHECK(game_type IN ('cash', 'tournament', 'online')),
+          sub_type TEXT,
+          buy_in REAL NOT NULL,
+          cash_out REAL,
+          profit REAL,
+          duration INTEGER,
+          location TEXT,
+          game TEXT,
+          blinds TEXT,
+          notes TEXT,
+          is_active BOOLEAN DEFAULT 1,
+          end_date TEXT,
+          created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )`,
+        `INSERT INTO sessions (id, date, game_type, sub_type, buy_in, cash_out, profit, duration, location, game, blinds, notes, is_active, end_date, created_at, updated_at)
+         SELECT id, date, game_type, sub_type, buy_in, cash_out, profit, duration, location, game, blinds, notes, is_active, end_date, created_at, updated_at
+         FROM sessions_old`,
+        `DROP TABLE sessions_old`
+      ];
+
+      db.run('BEGIN TRANSACTION', (err) => {
+        if (err) { reject(err); return; }
+
+        let i = 0;
+        const runNext = () => {
+          if (i >= queries.length) {
+            db.run('COMMIT', (err) => {
+              if (err) { reject(err); return; }
+              console.log('Sessions table migrated successfully');
+              resolve();
             });
+            return;
+          }
+          db.run(queries[i], (err) => {
+            if (err) {
+              db.run('ROLLBACK', () => reject(err));
+              return;
+            }
+            i++;
+            runNext();
           });
+        };
+        runNext();
+      });
+    });
+  });
+}
+
+// Add any missing columns
+function migrateColumns(): Promise<void> {
+  return new Promise((resolve, reject) => {
+    db.all("PRAGMA table_info(sessions)", [], (err, columns) => {
+      if (err) { reject(err); return; }
+
+      const columnNames = columns.map((col: any) => col.name);
+      const alterQueries: string[] = [];
+
+      if (!columnNames.includes('end_date')) {
+        alterQueries.push("ALTER TABLE sessions ADD COLUMN end_date TEXT");
+      }
+      if (!columnNames.includes('game')) {
+        alterQueries.push("ALTER TABLE sessions ADD COLUMN game TEXT");
+      }
+      if (!columnNames.includes('blinds')) {
+        alterQueries.push("ALTER TABLE sessions ADD COLUMN blinds TEXT");
+      }
+      if (!columnNames.includes('sub_type')) {
+        alterQueries.push("ALTER TABLE sessions ADD COLUMN sub_type TEXT");
+      }
+
+      // Create hand_notes table
+      alterQueries.push(`
+        CREATE TABLE IF NOT EXISTS hand_notes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          session_id INTEGER NOT NULL,
+          hand_cards TEXT,
+          position TEXT,
+          result TEXT,
+          note_text TEXT NOT NULL,
+          timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+          FOREIGN KEY (session_id) REFERENCES sessions (id) ON DELETE CASCADE
+        )
+      `);
+
+      let completed = 0;
+      const total = alterQueries.length;
+
+      if (total === 0) { resolve(); return; }
+
+      alterQueries.forEach((query) => {
+        db.run(query, (err) => {
+          if (err) {
+            if (!err.message.includes('duplicate') && !err.message.includes('already exists')) {
+              console.warn(`Could not execute: ${query}`, err.message);
+            }
+          }
+          completed++;
+          if (completed === total) { resolve(); }
         });
       });
     });
   });
 }
 
-export function getAllSessions(): Promise<Session[]> {
+// Migrate old external transactions into the sessions table as online entries
+function migrateOnlineTransactions(): Promise<void> {
   return new Promise((resolve, reject) => {
+    // Check if old transactions table exists
+    db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='transactions'", [], (err, row) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+
+      if (!row) {
+        // No transactions table, nothing to migrate
+        resolve();
+        return;
+      }
+
+      // Check if we already migrated (any online sessions exist)
+      db.get("SELECT COUNT(*) as count FROM sessions WHERE game_type = 'online'", [], (err, result: any) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+
+        if (result.count > 0) {
+          // Already migrated, drop old tables
+          dropOldTables().then(resolve).catch(reject);
+          return;
+        }
+
+        // Migrate external transactions
+        const migrateSql = `
+          INSERT INTO sessions (date, game_type, sub_type, buy_in, cash_out, profit, duration, location, notes, is_active)
+          SELECT
+            transaction_date,
+            'online',
+            CASE WHEN type = 'Purchase - Credit Card' THEN 'deposit' ELSE 'withdrawal' END,
+            0,
+            ABS(amount),
+            CASE WHEN type = 'Purchase - Credit Card' THEN -ABS(amount) ELSE ABS(amount) END,
+            0,
+            'Online',
+            type,
+            0
+          FROM transactions
+          WHERE is_external = 1
+        `;
+
+        db.run(migrateSql, (err) => {
+          if (err) {
+            console.warn('Migration of online transactions failed:', err.message);
+          } else {
+            console.log('Successfully migrated online transactions to sessions table');
+          }
+          dropOldTables().then(resolve).catch(reject);
+        });
+      });
+    });
+  });
+}
+
+function dropOldTables(): Promise<void> {
+  return new Promise((resolve) => {
+    const dropQueries = [
+      "DROP TABLE IF EXISTS transactions",
+      "DROP TABLE IF EXISTS accounts",
+      "DROP TABLE IF EXISTS transaction_types",
+      "DROP VIEW IF EXISTS account_real_money_balance"
+    ];
+
+    let completed = 0;
+    dropQueries.forEach(query => {
+      db.run(query, () => {
+        completed++;
+        if (completed === dropQueries.length) {
+          resolve();
+        }
+      });
+    });
+  });
+}
+
+export function getAllSessions(category?: string, year?: string): Promise<Session[]> {
+  return new Promise((resolve, reject) => {
+    const conditions: string[] = [];
+    const params: any[] = [];
+
+    if (category && category !== 'all') {
+      conditions.push('game_type = ?');
+      params.push(category);
+    }
+    if (year && year !== 'all') {
+      conditions.push("strftime('%Y', date) = ?");
+      params.push(year);
+    }
+
+    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+
     const sql = `
-      SELECT 
+      SELECT
         id,
         date,
         end_date as endDate,
         game_type as gameType,
+        sub_type as subType,
         buy_in as buyIn,
         cash_out as cashOut,
         profit,
@@ -171,11 +297,12 @@ export function getAllSessions(): Promise<Session[]> {
         is_active as isActive,
         created_at as createdAt,
         updated_at as updatedAt
-      FROM sessions 
+      FROM sessions
+      ${whereClause}
       ORDER BY date DESC
     `;
-    
-    db.all(sql, [], (err, rows) => {
+
+    db.all(sql, params, (err, rows) => {
       if (err) {
         reject(err);
       } else {
@@ -188,17 +315,18 @@ export function getAllSessions(): Promise<Session[]> {
 export function createSession(session: Omit<Session, 'id'>): Promise<Session> {
   return new Promise((resolve, reject) => {
     const sql = `
-      INSERT INTO sessions (date, end_date, game_type, buy_in, cash_out, profit, duration, location, game, blinds, notes, is_active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO sessions (date, end_date, game_type, sub_type, buy_in, cash_out, profit, duration, location, game, blinds, notes, is_active)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
-    
+
     const params = [
       session.date,
       session.endDate || null,
       session.gameType,
+      session.subType || null,
       session.buyIn,
-      session.cashOut || null,
-      session.profit || null,
+      session.cashOut !== undefined && session.cashOut !== null ? session.cashOut : null,
+      session.profit !== undefined && session.profit !== null ? session.profit : null,
       session.duration || null,
       session.location || null,
       session.game || null,
@@ -206,7 +334,7 @@ export function createSession(session: Omit<Session, 'id'>): Promise<Session> {
       session.notes || null,
       session.isActive ? 1 : 0
     ];
-    
+
     db.run(sql, params, function(err) {
       if (err) {
         reject(err);
@@ -219,9 +347,9 @@ export function createSession(session: Omit<Session, 'id'>): Promise<Session> {
 
 export function updateSession(id: number, updates: Partial<Session>): Promise<Session> {
   return new Promise((resolve, reject) => {
-    const fields = [];
-    const params = [];
-    
+    const fields: string[] = [];
+    const params: any[] = [];
+
     if (updates.cashOut !== undefined) {
       fields.push('cash_out = ?');
       params.push(updates.cashOut);
@@ -246,12 +374,16 @@ export function updateSession(id: number, updates: Partial<Session>): Promise<Se
       fields.push('is_active = ?');
       params.push(updates.isActive ? 1 : 0);
     }
-    
+    if (updates.subType !== undefined) {
+      fields.push('sub_type = ?');
+      params.push(updates.subType);
+    }
+
     fields.push('updated_at = CURRENT_TIMESTAMP');
     params.push(id);
-    
+
     const sql = `UPDATE sessions SET ${fields.join(', ')} WHERE id = ?`;
-    
+
     db.run(sql, params, (err) => {
       if (err) {
         reject(err);
@@ -265,7 +397,7 @@ export function updateSession(id: number, updates: Partial<Session>): Promise<Se
 export function deleteSession(id: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const sql = 'DELETE FROM sessions WHERE id = ?';
-    
+
     db.run(sql, [id], (err) => {
       if (err) {
         reject(err);
@@ -279,11 +411,12 @@ export function deleteSession(id: number): Promise<void> {
 export function getSessionById(id: number): Promise<Session> {
   return new Promise((resolve, reject) => {
     const sql = `
-      SELECT 
+      SELECT
         id,
         date,
         end_date as endDate,
         game_type as gameType,
+        sub_type as subType,
         buy_in as buyIn,
         cash_out as cashOut,
         profit,
@@ -295,10 +428,10 @@ export function getSessionById(id: number): Promise<Session> {
         is_active as isActive,
         created_at as createdAt,
         updated_at as updatedAt
-      FROM sessions 
+      FROM sessions
       WHERE id = ?
     `;
-    
+
     db.get(sql, [id], (err, row) => {
       if (err) {
         reject(err);
@@ -311,10 +444,24 @@ export function getSessionById(id: number): Promise<Session> {
   });
 }
 
-export function getSessionStats(): Promise<SessionStats> {
+export function getSessionStats(category?: string, year?: string): Promise<SessionStats> {
   return new Promise((resolve, reject) => {
+    const conditions: string[] = [];
+    const params: any[] = [];
+
+    if (category && category !== 'all') {
+      conditions.push('game_type = ?');
+      params.push(category);
+    }
+    if (year && year !== 'all') {
+      conditions.push("strftime('%Y', date) = ?");
+      params.push(year);
+    }
+
+    const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
+
     const sql = `
-      SELECT 
+      SELECT
         COUNT(*) as totalSessions,
         SUM(CASE WHEN is_active = 1 THEN 1 ELSE 0 END) as activeSessions,
         SUM(buy_in) as totalBuyIns,
@@ -328,15 +475,16 @@ export function getSessionStats(): Promise<SessionStats> {
         SUM(CASE WHEN duration IS NOT NULL THEN duration ELSE 0 END) as totalMinutes,
         COUNT(CASE WHEN profit > 0 THEN 1 ELSE NULL END) * 100.0 / COUNT(CASE WHEN profit IS NOT NULL THEN 1 ELSE NULL END) as winRate
       FROM sessions
+      ${whereClause}
     `;
-    
-    db.get(sql, [], (err, row: any) => {
+
+    db.get(sql, params, (err, row: any) => {
       if (err) {
         reject(err);
       } else {
         const totalHours = (row.totalMinutes || 0) / 60;
         const hourlyRate = totalHours > 0 ? (row.totalProfit || 0) / totalHours : 0;
-        
+
         resolve({
           totalSessions: row.totalSessions || 0,
           activeSessions: row.activeSessions || 0,
@@ -368,7 +516,7 @@ export function addHandNote(sessionId: number, handNote: {
       INSERT INTO hand_notes (session_id, hand_cards, position, result, note_text)
       VALUES (?, ?, ?, ?, ?)
     `;
-    
+
     const params = [
       sessionId,
       handNote.handCards || null,
@@ -376,7 +524,7 @@ export function addHandNote(sessionId: number, handNote: {
       handNote.result || null,
       handNote.noteText
     ];
-    
+
     db.run(sql, params, function(err) {
       if (err) {
         reject(err);
@@ -395,7 +543,7 @@ export function addHandNote(sessionId: number, handNote: {
 export function getHandNotes(sessionId: number): Promise<any[]> {
   return new Promise((resolve, reject) => {
     const sql = `
-      SELECT 
+      SELECT
         id,
         session_id as sessionId,
         hand_cards as handCards,
@@ -403,11 +551,11 @@ export function getHandNotes(sessionId: number): Promise<any[]> {
         result,
         note_text as noteText,
         timestamp
-      FROM hand_notes 
+      FROM hand_notes
       WHERE session_id = ?
       ORDER BY timestamp ASC
     `;
-    
+
     db.all(sql, [sessionId], (err, rows) => {
       if (err) {
         reject(err);
@@ -421,7 +569,7 @@ export function getHandNotes(sessionId: number): Promise<any[]> {
 export function deleteHandNote(id: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const sql = 'DELETE FROM hand_notes WHERE id = ?';
-    
+
     db.run(sql, [id], (err) => {
       if (err) {
         reject(err);
@@ -432,82 +580,30 @@ export function deleteHandNote(id: number): Promise<void> {
   });
 }
 
-export function getYearProgress(year: number, filter: string = 'all'): Promise<any[]> {
+export function getYearProgress(year: number, category: string = 'all'): Promise<any[]> {
   return new Promise((resolve, reject) => {
-    let sql: string;
-    
-    if (filter === 'online') {
-      // Only online transactions
-      sql = `
-        SELECT 
-          strftime('%Y-%m-%d', t.transaction_date) as date,
-          SUM(CASE 
-            WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-            WHEN t.type = 'Redemption' THEN ABS(t.amount)
-            ELSE 0 
-          END) as dailyProfit
-        FROM transactions t
-        WHERE strftime('%Y', t.transaction_date) = ? 
-          AND t.is_external = 1
-        GROUP BY strftime('%Y-%m-%d', t.transaction_date)
-        ORDER BY date ASC
-      `;
-    } else if (filter === 'live') {
-      // Only live poker sessions
-      sql = `
-        SELECT 
-          strftime('%Y-%m-%d', date) as date,
-          SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as dailyProfit
-        FROM sessions 
-        WHERE strftime('%Y', date) = ? 
-          AND is_active = 0
-        GROUP BY strftime('%Y-%m-%d', date)
-        ORDER BY date ASC
-      `;
-    } else {
-      // All (combine both)
-      sql = `
-        WITH combined_data AS (
-          -- Live sessions
-          SELECT 
-            strftime('%Y-%m-%d', date) as date,
-            SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as dailyProfit
-          FROM sessions 
-          WHERE strftime('%Y', date) = ? 
-            AND is_active = 0
-          GROUP BY strftime('%Y-%m-%d', date)
-          
-          UNION ALL
-          
-          -- Online transactions
-          SELECT 
-            strftime('%Y-%m-%d', t.transaction_date) as date,
-            SUM(CASE 
-              WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-              WHEN t.type = 'Redemption' THEN ABS(t.amount)
-              ELSE 0 
-            END) as dailyProfit
-          FROM transactions t
-          WHERE strftime('%Y', t.transaction_date) = ? 
-            AND t.is_external = 1
-          GROUP BY strftime('%Y-%m-%d', t.transaction_date)
-        )
-        SELECT 
-          date,
-          SUM(dailyProfit) as dailyProfit
-        FROM combined_data
-        GROUP BY date
-        ORDER BY date ASC
-      `;
+    const conditions = ["strftime('%Y', date) = ?", "is_active = 0"];
+    const params: any[] = [year.toString()];
+
+    if (category !== 'all') {
+      conditions.push('game_type = ?');
+      params.push(category);
     }
-    
-    const params = filter === 'all' ? [year.toString(), year.toString()] : [year.toString()];
-    
+
+    const sql = `
+      SELECT
+        strftime('%Y-%m-%d', date) as date,
+        SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as dailyProfit
+      FROM sessions
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY strftime('%Y-%m-%d', date)
+      ORDER BY date ASC
+    `;
+
     db.all(sql, params, (err, rows) => {
       if (err) {
         reject(err);
       } else {
-        // Calculate cumulative profit
         let cumulativeProfit = 0;
         const progressData = (rows || []).map((row: any) => {
           cumulativeProfit += row.dailyProfit;
@@ -531,7 +627,7 @@ export function getAvailableYears(): Promise<number[]> {
       WHERE date IS NOT NULL
       ORDER BY year DESC
     `;
-    
+
     db.all(sql, [], (err, rows) => {
       if (err) {
         reject(err);
@@ -543,143 +639,46 @@ export function getAvailableYears(): Promise<number[]> {
   });
 }
 
-export function getProgressData(period: string, filter: string = 'all'): Promise<any[]> {
+export function getProgressData(period: string, category: string = 'all'): Promise<any[]> {
   return new Promise((resolve, reject) => {
-    let sql: string;
-    
-    if (period === 'quarterly') {
-      // Group by quarter
-      if (filter === 'online') {
-        // Only online transactions
-        sql = `
-          SELECT 
-            strftime('%Y', t.transaction_date) || '-Q' || ((CAST(strftime('%m', t.transaction_date) AS INTEGER) - 1) / 3 + 1) as period,
-            SUM(CASE 
-              WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-              WHEN t.type = 'Redemption' THEN ABS(t.amount)
-              ELSE 0 
-            END) as periodProfit
-          FROM transactions t
-          WHERE t.is_external = 1
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      } else if (filter === 'live') {
-        // Only live poker sessions
-        sql = `
-          SELECT 
-            strftime('%Y', date) || '-Q' || ((CAST(strftime('%m', date) AS INTEGER) - 1) / 3 + 1) as period,
-            SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
-          FROM sessions 
-          WHERE is_active = 0
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      } else {
-        // All (combine both)
-        sql = `
-          WITH combined_data AS (
-            -- Live sessions
-            SELECT 
-              strftime('%Y', date) || '-Q' || ((CAST(strftime('%m', date) AS INTEGER) - 1) / 3 + 1) as period,
-              SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
-            FROM sessions 
-            WHERE is_active = 0
-            GROUP BY period
-            
-            UNION ALL
-            
-            -- Online transactions
-            SELECT 
-              strftime('%Y', t.transaction_date) || '-Q' || ((CAST(strftime('%m', t.transaction_date) AS INTEGER) - 1) / 3 + 1) as period,
-              SUM(CASE 
-                WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-                WHEN t.type = 'Redemption' THEN ABS(t.amount)
-                ELSE 0 
-              END) as periodProfit
-            FROM transactions t
-            WHERE t.is_external = 1
-            GROUP BY period
-          )
-          SELECT 
-            period,
-            SUM(periodProfit) as periodProfit
-          FROM combined_data
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      }
-    } else {
-      // Group by year
-      if (filter === 'online') {
-        // Only online transactions
-        sql = `
-          SELECT 
-            strftime('%Y', t.transaction_date) as period,
-            SUM(CASE 
-              WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-              WHEN t.type = 'Redemption' THEN ABS(t.amount)
-              ELSE 0 
-            END) as periodProfit
-          FROM transactions t
-          WHERE t.is_external = 1
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      } else if (filter === 'live') {
-        // Only live poker sessions
-        sql = `
-          SELECT 
-            strftime('%Y', date) as period,
-            SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
-          FROM sessions 
-          WHERE is_active = 0
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      } else {
-        // All (combine both)
-        sql = `
-          WITH combined_data AS (
-            -- Live sessions
-            SELECT 
-              strftime('%Y', date) as period,
-              SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
-            FROM sessions 
-            WHERE is_active = 0
-            GROUP BY period
-            
-            UNION ALL
-            
-            -- Online transactions
-            SELECT 
-              strftime('%Y', t.transaction_date) as period,
-              SUM(CASE 
-                WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-                WHEN t.type = 'Redemption' THEN ABS(t.amount)
-                ELSE 0 
-              END) as periodProfit
-            FROM transactions t
-            WHERE t.is_external = 1
-            GROUP BY period
-          )
-          SELECT 
-            period,
-            SUM(periodProfit) as periodProfit
-          FROM combined_data
-          GROUP BY period
-          ORDER BY period ASC
-        `;
-      }
+    const conditions = ['is_active = 0'];
+    const params: any[] = [];
+
+    if (category !== 'all') {
+      conditions.push('game_type = ?');
+      params.push(category);
     }
-    
-    db.all(sql, [], (err, rows) => {
+
+    const whereClause = conditions.join(' AND ');
+    let sql: string;
+
+    if (period === 'quarterly') {
+      sql = `
+        SELECT
+          strftime('%Y', date) || '-Q' || ((CAST(strftime('%m', date) AS INTEGER) - 1) / 3 + 1) as period,
+          SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
+        FROM sessions
+        WHERE ${whereClause}
+        GROUP BY period
+        ORDER BY period ASC
+      `;
+    } else {
+      sql = `
+        SELECT
+          strftime('%Y', date) as period,
+          SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as periodProfit
+        FROM sessions
+        WHERE ${whereClause}
+        GROUP BY period
+        ORDER BY period ASC
+      `;
+    }
+
+    db.all(sql, params, (err, rows) => {
       if (err) {
         console.error('SQL Error in getProgressData:', err);
-        console.error('SQL Query:', sql);
         reject(err);
       } else {
-        // Calculate cumulative profit
         let cumulativeProfit = 0;
         const progressData = (rows || []).map((row: any) => {
           cumulativeProfit += row.periodProfit || 0;
@@ -695,50 +694,45 @@ export function getProgressData(period: string, filter: string = 'all'): Promise
   });
 }
 
-export function getTotals(): Promise<{all: number, live: number, online: number}> {
+export function getTotals(year?: string): Promise<{all: number, cash: number, tournament: number, online: number}> {
   return new Promise((resolve, reject) => {
-    const queries = [
-      // Live sessions total
-      `SELECT COALESCE(SUM(profit), 0) as total FROM sessions WHERE is_active = 0`,
-      // Online transactions total
-      `SELECT COALESCE(SUM(
-        CASE 
-          WHEN type = 'Purchase - Credit Card' THEN -ABS(amount)
-          WHEN type = 'Redemption' THEN ABS(amount)
-          ELSE 0 
-        END
-      ), 0) as total FROM transactions WHERE is_external = 1`
-    ];
-    
-    Promise.all([
-      new Promise<number>((resolve, reject) => {
-        db.get(queries[0], [], (err, row: any) => {
-          if (err) reject(err);
-          else resolve(row?.total || 0);
-        });
-      }),
-      new Promise<number>((resolve, reject) => {
-        db.get(queries[1], [], (err, row: any) => {
-          if (err) reject(err);
-          else resolve(row?.total || 0);
-        });
-      })
-    ]).then(([liveTotal, onlineTotal]) => {
-      resolve({
-        all: liveTotal + onlineTotal,
-        live: liveTotal,
-        online: onlineTotal
+    const conditions = ['is_active = 0'];
+    const params: any[] = [];
+
+    if (year && year !== 'all') {
+      conditions.push("strftime('%Y', date) = ?");
+      params.push(year);
+    }
+
+    const whereClause = conditions.join(' AND ');
+
+    const sql = `
+      SELECT
+        COALESCE(SUM(profit), 0) as allTotal,
+        COALESCE(SUM(CASE WHEN game_type = 'cash' THEN profit ELSE 0 END), 0) as cashTotal,
+        COALESCE(SUM(CASE WHEN game_type = 'tournament' THEN profit ELSE 0 END), 0) as tournamentTotal,
+        COALESCE(SUM(CASE WHEN game_type = 'online' THEN profit ELSE 0 END), 0) as onlineTotal
+      FROM sessions
+      WHERE ${whereClause}
+    `;
+
+    db.get(sql, params, (err, row: any) => {
+      if (err) reject(err);
+      else resolve({
+        all: row.allTotal,
+        cash: row.cashTotal,
+        tournament: row.tournamentTotal,
+        online: row.onlineTotal
       });
-    }).catch(reject);
+    });
   });
 }
 
-export function getWeeklyProgressData(period: string, filter: string = 'all'): Promise<any[]> {
+export function getWeeklyProgressData(period: string, category: string = 'all', year?: string): Promise<any[]> {
   return new Promise((resolve, reject) => {
-    // Calculate date range based on period
     const endDate = new Date();
     let startDate = new Date();
-    
+
     switch(period) {
       case '1m':
         startDate.setMonth(startDate.getMonth() - 1);
@@ -753,100 +747,45 @@ export function getWeeklyProgressData(period: string, filter: string = 'all'): P
         startDate.setFullYear(startDate.getFullYear() - 1);
         break;
       case 'all':
-        startDate = new Date('2000-01-01'); // Far back enough to get all data
+        startDate = new Date('2000-01-01');
         break;
     }
-    
+
     const startDateStr = startDate.toISOString().split('T')[0];
     const endDateStr = endDate.toISOString().split('T')[0];
-    
-    let sql: string;
-    
-    if (filter === 'online') {
-      // Only online transactions
-      sql = `
-        SELECT 
-          strftime('%Y-%W', t.transaction_date) as yearWeek,
-          MIN(date(t.transaction_date, 'weekday 0', '-6 days')) as week,
-          SUM(CASE 
-            WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-            WHEN t.type = 'Redemption' THEN ABS(t.amount)
-            ELSE 0 
-          END) as weeklyProfit
-        FROM transactions t
-        WHERE t.is_external = 1
-          AND date(t.transaction_date) >= date(?)
-          AND date(t.transaction_date) <= date(?)
-        GROUP BY yearWeek
-        ORDER BY yearWeek ASC
-      `;
-    } else if (filter === 'live') {
-      // Only live poker sessions
-      sql = `
-        SELECT 
-          strftime('%Y-%W', date) as yearWeek,
-          MIN(date(date, 'weekday 0', '-6 days')) as week,
-          SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as weeklyProfit
-        FROM sessions 
-        WHERE is_active = 0
-          AND date(date) >= date(?)
-          AND date(date) <= date(?)
-        GROUP BY yearWeek
-        ORDER BY yearWeek ASC
-      `;
-    } else {
-      // All (combine both)
-      sql = `
-        WITH combined_data AS (
-          -- Live sessions
-          SELECT 
-            strftime('%Y-%W', date) as yearWeek,
-            MIN(date(date, 'weekday 0', '-6 days')) as week,
-            SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as weeklyProfit
-          FROM sessions 
-          WHERE is_active = 0
-            AND date(date) >= date(?)
-            AND date(date) <= date(?)
-          GROUP BY yearWeek
-          
-          UNION ALL
-          
-          -- Online transactions
-          SELECT 
-            strftime('%Y-%W', t.transaction_date) as yearWeek,
-            MIN(date(t.transaction_date, 'weekday 0', '-6 days')) as week,
-            SUM(CASE 
-              WHEN t.type = 'Purchase - Credit Card' THEN -ABS(t.amount)
-              WHEN t.type = 'Redemption' THEN ABS(t.amount)
-              ELSE 0 
-            END) as weeklyProfit
-          FROM transactions t
-          WHERE t.is_external = 1
-            AND date(t.transaction_date) >= date(?)
-            AND date(t.transaction_date) <= date(?)
-          GROUP BY yearWeek
-        )
-        SELECT 
-          yearWeek,
-          week,
-          SUM(weeklyProfit) as weeklyProfit
-        FROM combined_data
-        GROUP BY yearWeek
-        ORDER BY yearWeek ASC
-      `;
+
+    const conditions = [
+      'is_active = 0',
+      'date(date) >= date(?)',
+      'date(date) <= date(?)'
+    ];
+    const params: any[] = [startDateStr, endDateStr];
+
+    if (category !== 'all') {
+      conditions.push('game_type = ?');
+      params.push(category);
     }
-    
-    const params = filter === 'all' ? 
-      [startDateStr, endDateStr, startDateStr, endDateStr] : 
-      [startDateStr, endDateStr];
-    
+    if (year && year !== 'all') {
+      conditions.push("strftime('%Y', date) = ?");
+      params.push(year);
+    }
+
+    const sql = `
+      SELECT
+        strftime('%Y-%W', date) as yearWeek,
+        MIN(date(date, 'weekday 0', '-6 days')) as week,
+        SUM(CASE WHEN profit IS NOT NULL THEN profit ELSE 0 END) as weeklyProfit
+      FROM sessions
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY yearWeek
+      ORDER BY yearWeek ASC
+    `;
+
     db.all(sql, params, (err, rows) => {
       if (err) {
         console.error('SQL Error in getWeeklyProgressData:', err);
-        console.error('SQL Query:', sql);
         reject(err);
       } else {
-        // Calculate cumulative profit
         let cumulativeProfit = 0;
         const progressData = (rows || []).map((row: any) => {
           cumulativeProfit += row.weeklyProfit || 0;
@@ -859,6 +798,66 @@ export function getWeeklyProgressData(period: string, filter: string = 'all'): P
         });
         resolve(progressData);
       }
+    });
+  });
+}
+
+export function getMonthlyTotals(year?: string): Promise<any[]> {
+  return new Promise((resolve, reject) => {
+    const conditions = ['is_active = 0'];
+    const params: any[] = [];
+
+    if (year && year !== 'all') {
+      conditions.push("strftime('%Y', date) = ?");
+      params.push(year);
+    }
+
+    const sql = `
+      SELECT
+        strftime('%Y-%m', date) as month,
+        COALESCE(SUM(CASE WHEN game_type = 'cash' THEN profit ELSE 0 END), 0) as cash,
+        COUNT(CASE WHEN game_type = 'cash' THEN 1 END) as cashSessions,
+        COALESCE(SUM(CASE WHEN game_type = 'tournament' THEN profit ELSE 0 END), 0) as tournament,
+        COUNT(CASE WHEN game_type = 'tournament' THEN 1 END) as tournamentSessions,
+        COALESCE(SUM(CASE WHEN game_type = 'online' THEN profit ELSE 0 END), 0) as online,
+        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineSessions,
+        COALESCE(SUM(profit), 0) as total,
+        COUNT(*) as totalSessions
+      FROM sessions
+      WHERE ${conditions.join(' AND ')}
+      GROUP BY month
+      ORDER BY month ASC
+    `;
+
+    db.all(sql, params, (err, rows) => {
+      if (err) reject(err);
+      else resolve(rows || []);
+    });
+  });
+}
+
+export function getYearlySummary(): Promise<any[]> {
+  return new Promise((resolve, reject) => {
+    const sql = `
+      SELECT
+        strftime('%Y', date) as year,
+        COALESCE(SUM(CASE WHEN game_type = 'cash' THEN profit ELSE 0 END), 0) as cash,
+        COUNT(CASE WHEN game_type = 'cash' THEN 1 END) as cashSessions,
+        COALESCE(SUM(CASE WHEN game_type = 'tournament' THEN profit ELSE 0 END), 0) as tournament,
+        COUNT(CASE WHEN game_type = 'tournament' THEN 1 END) as tournamentSessions,
+        COALESCE(SUM(CASE WHEN game_type = 'online' THEN profit ELSE 0 END), 0) as online,
+        COUNT(CASE WHEN game_type = 'online' THEN 1 END) as onlineSessions,
+        COALESCE(SUM(profit), 0) as total,
+        COUNT(*) as totalSessions
+      FROM sessions
+      WHERE is_active = 0
+      GROUP BY year
+      ORDER BY year ASC
+    `;
+
+    db.all(sql, [], (err, rows) => {
+      if (err) reject(err);
+      else resolve(rows || []);
     });
   });
 }
